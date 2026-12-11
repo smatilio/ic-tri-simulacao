@@ -1,9 +1,9 @@
-# Funcoes usadas nos scripts
+# Funcoes compartilhadas de simulacao, Stan, recuperacao e diagnosticos
 
 
 # Stan -----------------------------------------------------------------------
 
-# Quantas threads por cadeia, sem passar do numero de cores
+# Quantas threads por cadeia, sem passar do numero de nucleos fisicos
 threads_por_cadeia <- function(n_cadeias, n_threads = NA) {
   if (!is.na(n_threads) && n_threads >= 1) return(as.integer(n_threads))
   cores <- parallel::detectCores(logical = FALSE)
@@ -19,81 +19,52 @@ compilar_modelo_stan <- function(arquivo) {
   )
 }
 
-# Chute inicial a partir do 2PL do mirt no tempo 0 (warmup mais curto na pratica)
-inits_a_partir_do_mirt <- function(x_0, n_ind, n_itens = ncol(x_0)) {
-  if (!requireNamespace("mirt", quietly = TRUE)) {
-    message("mirt nao encontrado; Stan comeca sem chute inicial.")
-    return(NULL)
-  }
-  colnames(x_0) <- paste0("item", seq_len(ncol(x_0)))
-  mod0 <- mirt::mirt(x_0, 1, itemtype = "2PL", verbose = FALSE)
-  pars <- mirt::coef(mod0, IRTpars = TRUE, simplify = TRUE)$items
-  theta0 <- as.numeric(mirt::fscores(mod0, method = "EAP")[, 1])
+# Chutes iniciais compativeis com cada modelo (a e b agora entram fixos).
+# Adiciona pequena perturbacao por cadeia para nao mascarar o R-hat.
+inits_para_modelo <- function(modelo, prior_delta, n_ind, n_ia, theta0_mirt = NULL) {
+  base_theta0 <- if (!is.null(theta0_mirt)) as.numeric(theta0_mirt) else rep(0, n_ind)
   function(chain_id) {
-    list(
-      theta0 = theta0,
-      a      = pmax(as.numeric(pars[, "a"]), 0.05),
-      b      = as.numeric(pars[, "b"]),
-      d_hm   = 0.3,
-      d_h    = 0.1,
-      phi    = runif(n_ind, -0.2, 0.2)
+    ini <- list(
+      theta0 = base_theta0 + rnorm(n_ind, 0, 0.25),
+      d_h    = rnorm(1, 0.1, 0.1),
+      phi_ia = runif(n_ia, 0.25, 0.75)
     )
+    if (modelo == "m1") {
+      ini$d_hm <- runif(1, 0.2, 0.8)
+    } else if (modelo == "m2" && prior_delta == "normal") {
+      ini$d_hm_ia <- rnorm(n_ia, 0.2, 0.3)
+    } else if (modelo == "m2" && prior_delta == "hierarquica") {
+      ini$mu_delta    <- rnorm(1, 0.3, 0.2)
+      ini$sigma_delta <- runif(1, 0.2, 0.8)
+      ini$z_delta     <- rnorm(n_ia, 0, 0.3)
+    }
+    ini
   }
 }
 
-# Simulacao ------------------------------------------------------------------
 
-# Probabilidade de acerto no 2PL
+# Simulacao (utilitarios base) -----------------------------------------------
+
+# Probabilidade de acerto no 2PL (retorna matriz itens x individuos)
 calcular_p <- function(theta, a, b) {
   eta <- sweep(outer(a, theta, "*"), MARGIN = 1, STATS = a * b, FUN = "-")
-  plogis(eta)   # itens x individuos
+  plogis(eta)
 }
 
-# Sorteia as respostas 0/1 (individuos x itens)
+# Sorteia respostas 0/1 (retorna matriz individuos x itens)
 simular_x <- function(p) {
-  t(matrix(rbinom(length(p), 1, as.vector(p)),
+  t(matrix(rbinom(length(p), 1L, as.vector(p)),
            nrow = nrow(p), ncol = ncol(p)))
 }
 
-# Simula os parametros e as respostas nos tempos 0, 1 e 2
-# (nao mudar a ordem dos sorteios, muda os dados da seed)
-simular_dados <- function(n_ind, n_itens, p_uso, delta_hm, delta_h, phi_max = 1, seed = NULL) {
-  if (!is.null(seed)) set.seed(seed)
-
-  # Parametros verdadeiros
-  theta_0 <- rnorm(n_ind)
-  it      <- rbinom(n_ind, 1, p_uso)              # 1 = usa a maquina
-  phi     <- runif(n_ind, -phi_max, phi_max)      # phi verdadeiro, sem multiplicar por it
-  a       <- rlnorm(n_itens, 0, 0.18)
-  b       <- rnorm(n_itens, 0, 1)
-
-  # Tempo 0
-  x_0 <- simular_x(calcular_p(theta_0, a, b))
-
-  # Tempo 1
-  theta_1 <- theta_0 + delta_hm * it * phi + delta_h
-  x_1 <- simular_x(calcular_p(theta_1, a, b))
-
-  # Tempo 2
-  theta_2 <- theta_1 + delta_hm * it * phi^2 + delta_h
-  x_2 <- simular_x(calcular_p(theta_2, a, b))
-
-  verdadeiros <- list(theta_0 = theta_0, theta_1 = theta_1, theta_2 = theta_2,
-                      it = it, phi = phi, a = a, b = b,
-                      delta_hm = delta_hm, delta_h = delta_h)
-  dados_stan <- list(N = n_ind, J = n_itens, X0 = x_0, X1 = x_1, X2 = x_2, I = it,
-                     phi_max = phi_max)
-  list(verdadeiros = verdadeiros, dados_stan = dados_stan)
-}
-
-# Dados em tabela, uma linha por pessoa e tempo
+# Dados em tabela longa (uma linha por individuo e tempo, para qualquer T)
 dados_em_tabela <- function(sim) {
-  d <- sim$dados_stan
-  respostas <- list(d$X0, d$X1, d$X2)
-  tab <- do.call(rbind, lapply(seq_along(respostas), function(k) {
-    x <- respostas[[k]]
+  d <- sim$dados
+  tab <- do.call(rbind, lapply(seq_len(d$T), function(t) {
+    x <- d$X[t, , , drop = TRUE]
+    if (is.null(dim(x))) x <- matrix(x, nrow = d$N, ncol = d$J)
     colnames(x) <- paste0("item", seq_len(ncol(x)))
-    data.frame(individuo = seq_len(nrow(x)), I = d$I, tempo = k - 1, x)
+    data.frame(individuo = seq_len(d$N), I = d$I, tempo = t - 1L, x)
   }))
   tab <- tab[order(tab$individuo, tab$tempo), ]
   rownames(tab) <- NULL
@@ -101,26 +72,31 @@ dados_em_tabela <- function(sim) {
 }
 
 
-# Pasta da simulacao ---------------------------------------------------------
+# Pasta e metadados da simulacao ---------------------------------------------
 
-# Nome tirado do config: so o que mudou em relacao a simulacao base,
-# ex: base, phi0.5, N10000_J100
+# Nome claro e padronizado da pasta em output/
+# Exemplos: m1_N50_J10_T3, m2_normal_N50_J5_T4, m2_hierarquica_N50_J15_T3
 nome_simulacao <- function(config) {
-  # valores da base (nao mudar, senao os nomes das pastas antigas perdem o sentido)
-  base <- c(n_ind = 1000, n_itens = 30, p_uso = 0.9, delta_hm = 0.5, delta_h = 0.1,
-            phi_max = 1, seed = 15, stan.chains = 4, stan.iter_warmup = 1000,
-            stan.iter_sampling = 1000)
-  siglas <- c(n_ind = "N", n_itens = "J", p_uso = "uso", delta_hm = "hm", delta_h = "h",
-              phi_max = "phi", seed = "seed", stan.chains = "cadeias",
-              stan.iter_warmup = "warmup", stan.iter_sampling = "amostras")
-
-  valores <- as.numeric(unlist(config)[names(base)])
-  if (anyNA(valores)) stop("Falta algum valor no config.R")
-  mudou <- valores != base
-  num <- function(x) format(x, scientific = FALSE, trim = TRUE)
-  nome <- if (any(mudou)) paste0(siglas[mudou], sapply(valores[mudou], num), collapse = "_") else "base"
-  if (length(config$rotulo) && nzchar(config$rotulo)) nome <- paste0(nome, "_", config$rotulo)
-  nome
+  partes <- c(
+    config$modelo,
+    if (config$modelo != "m1") config$prior_delta else NULL,
+    sprintf("N%d", config$n_ind),
+    sprintf("J%d", config$n_itens),
+    sprintf("T%d", config$n_tempos)
+  )
+  if (!identical(config$itens_fixos, "mirt")) {
+    partes <- c(partes, paste0("itens_", config$itens_fixos))
+  }
+  if (!is.null(config$seed) && config$seed != 15L) {
+    partes <- c(partes, sprintf("seed%d", config$seed))
+  }
+  if (!is.null(config$stan$iter_sampling) && config$stan$iter_sampling != 1000L) {
+    partes <- c(partes, sprintf("iter%d", config$stan$iter_sampling))
+  }
+  if (length(config$rotulo) && nzchar(config$rotulo)) {
+    partes <- c(partes, config$rotulo)
+  }
+  paste(partes, collapse = "_")
 }
 
 pasta_simulacao <- function(config) file.path("output", nome_simulacao(config))
@@ -132,8 +108,7 @@ salvar_info <- function(config, pasta) {
                                 warning = function(w) character(0))
   commit <- git("rev-parse", "--short", "HEAD")
   if (length(commit) == 0) commit <- "?"
-  # mudanca so no config.R nao conta, os valores ja ficam registrados aqui
-  if (length(git("status", "--porcelain", "R/funcoes.R", "scripts", "stan")) > 0)
+  if (length(git("status", "--porcelain", "R/funcoes.R", "R/simuladores.R", "scripts", "stan")) > 0)
     commit <- paste(commit, "(com alteracoes sem commit)")
   valores <- unlist(config)
   writeLines(c(paste("simulacao:", basename(pasta)),
@@ -149,22 +124,67 @@ salvar_info <- function(config, pasta) {
 
 # Correlacao, vies e RMSE entre verdadeiro e estimado
 avaliar_recuperacao <- function(verdadeiro, estimado) {
-  c(correlacao = cor(verdadeiro, estimado),
-    vies = mean(estimado - verdadeiro),
-    RMSE = sqrt(mean((estimado - verdadeiro)^2)))
+  c(correlacao = suppressWarnings(cor(verdadeiro, estimado)),
+    vies       = mean(estimado - verdadeiro),
+    RMSE       = sqrt(mean((estimado - verdadeiro)^2)))
 }
 
 # Cobertura do IC de 90%
-cobertura <- function(verdadeiro, resumo)
+cobertura <- function(verdadeiro, resumo) {
   mean(verdadeiro >= resumo$q5 & verdadeiro <= resumo$q95)
+}
+
+# Extrai o resumo de theta[i,t] alinhado com verd$theta (N x T)
+extrair_resumo_theta <- function(fit, verd) {
+  res <- as.data.frame(fit$summary("theta"))
+  m   <- regmatches(res$variable, regexec("^theta\\[([0-9]+),([0-9]+)\\]$", res$variable))
+  res$i <- as.integer(vapply(m, `[`, character(1), 2))
+  res$t <- as.integer(vapply(m, `[`, character(1), 3))
+  res$tempo <- res$t - 1L
+  res$verdadeiro <- verd$theta[cbind(res$i, res$t)]
+  res$erro_abs   <- abs(res$mean - res$verdadeiro)
+  res$usa_ia     <- verd$it[res$i]
+  res[order(res$t, res$i), ]
+}
+
+# Parametros globais de cada modelo (para tabelas e traceplots)
+parametros_globais <- function(config) {
+  if (config$modelo == "m1") {
+    c("d_hm", "d_h")
+  } else if (config$modelo == "m2" && config$prior_delta == "hierarquica") {
+    c("mu_delta", "sigma_delta", "d_h")
+  } else {
+    c("d_h")
+  }
+}
+
+rotulos_globais <- function(pars) {
+  mapa <- c(
+    d_hm        = "delta[hm]",
+    d_h         = "delta[h]",
+    mu_delta    = "mu[delta]",
+    sigma_delta = "sigma[delta]"
+  )
+  unname(ifelse(pars %in% names(mapa), mapa[pars], pars))
+}
+
+verdadeiros_globais <- function(verd, pars) {
+  mapa <- c(
+    d_hm        = if (length(verd$delta_hm) == 1L) verd$delta_hm else NA_real_,
+    d_h         = verd$delta_h,
+    mu_delta    = verd$mu_delta,
+    sigma_delta = verd$sigma_delta
+  )
+  unname(mapa[pars])
+}
 
 
-# Diagnosticos ---------------------------------------------------------------
+# Diagnosticos (Gelman-Rubin R-hat, ESS, ACF, cadeias e dispersao) -----------
 
 tema_diag <- function() {
   ggplot2::theme_classic(base_family = "sans") +
     ggplot2::theme(strip.placement = "outside", strip.background = ggplot2::element_blank(),
-                   strip.text.y.left = ggplot2::element_text(angle = 0, size = 13))
+                   strip.text.y.left = ggplot2::element_text(angle = 0, size = 12))
 }
 
 virgula <- function(x, d = 2) formatC(x, format = "f", digits = d, decimal.mark = ",")
@@ -178,7 +198,7 @@ autocor_na_mao <- function(x, k) {
   cor(x[1:(n - k)], x[(k + 1):n])
 }
 
-# ACF de cada cadeia, separada (emendar as cadeias cria saltos que nao existem)
+# ACF de cada cadeia separada (emendar cadeias cria saltos artificiais)
 acf_por_cadeia <- function(fit, pars, lag_max = 30) {
   d <- fit$draws(pars)
   do.call(rbind, lapply(pars, function(p) do.call(rbind, lapply(seq_len(dim(d)[2]), function(ch) {
@@ -187,39 +207,137 @@ acf_por_cadeia <- function(fit, pars, lag_max = 30) {
   }))))
 }
 
-# Autocorrelacao (lags 1, 5 e 10), ESS e erro de Monte Carlo da media de d_hm e d_h,
-# por cadeia e com as 4 juntas ("todas"). erro_ingenuo = sd / raiz(sorteios), como se
-# fossem independentes; erro_real = sd / raiz(ESS); vezes = quanto o ingenuo subestima
-tabela_autocorrelacao <- function(fit) {
-  pars <- c("d_hm", "d_h")
+# Resumo geral de convergencia (R-hat de Gelman-Rubin e ESS)
+resumo_convergencia <- function(fit, config) {
+  vars <- unique(c(
+    parametros_globais(config),
+    "phi_ia",
+    if (config$modelo == "m2") "d_hm_ia" else NULL,
+    "theta"
+  ))
+  res <- as.data.frame(fit$summary(vars))
+  diag_sum <- fit$diagnostic_summary(quiet = TRUE)
+  n_draws  <- fit$metadata()$iter_sampling * fit$num_chains()
+
+  visao_geral <- data.frame(
+    n_parametros     = nrow(res),
+    n_draws_total    = n_draws,
+    rhat_max         = max(res$rhat, na.rm = TRUE),
+    rhat_mediana     = median(res$rhat, na.rm = TRUE),
+    pct_rhat_gt_1_01 = 100 * mean(res$rhat > 1.01, na.rm = TRUE),
+    pct_rhat_gt_1_05 = 100 * mean(res$rhat > 1.05, na.rm = TRUE),
+    ess_bulk_min     = min(res$ess_bulk, na.rm = TRUE),
+    ess_bulk_mediana = median(res$ess_bulk, na.rm = TRUE),
+    pct_ess_lt_400   = 100 * mean(res$ess_bulk < 400, na.rm = TRUE),
+    pct_ess_lt_50pct = 100 * mean(res$ess_bulk < 0.5 * n_draws, na.rm = TRUE),
+    ess_tail_min     = min(res$ess_tail, na.rm = TRUE),
+    divergencias     = sum(diag_sum$num_divergent),
+    max_treedepth    = sum(diag_sum$num_max_treedepth)
+  )
+  list(por_parametro = res, geral = visao_geral)
+}
+
+# Autocorrelacao (lags 1, 5, 10), R-hat, ESS e erro de Monte Carlo para pars globais
+tabela_autocorrelacao <- function(fit, pars) {
   d <- fit$draws(pars)
   erro <- function(x) {
     ess <- posterior::ess_mean(x)
-    c(sd = sd(as.vector(x)), ess = ess, erro_ingenuo = sd(as.vector(x)) / sqrt(length(x)),
-      erro_real = sd(as.vector(x)) / sqrt(ess))
+    s   <- sd(as.vector(x))
+    c(sd = s, ess = ess, erro_ingenuo = s / sqrt(length(x)), erro_real = s / sqrt(ess))
   }
+  rhats <- setNames(fit$summary(pars)$rhat, pars)
   tab <- do.call(rbind, lapply(pars, function(p) {
     linhas <- lapply(seq_len(dim(d)[2]), function(ch) {
       x <- as.vector(d[, ch, p])
       r <- acf(x, lag.max = 10, plot = FALSE)$acf[c(2, 6, 11)]
-      data.frame(par = p, cadeia = as.character(ch), lag1 = r[1], lag5 = r[2], lag10 = r[3],
-                 t(erro(x)))
+      data.frame(par = p, cadeia = as.character(ch), rhat = NA_real_,
+                 lag1 = r[1], lag5 = r[2], lag10 = r[3], t(erro(x)))
     })
-    todas <- data.frame(par = p, cadeia = "todas", lag1 = NA, lag5 = NA, lag10 = NA,
+    todas <- data.frame(par = p, cadeia = "todas", rhat = rhats[[p]],
+                        lag1 = NA_real_, lag5 = NA_real_, lag10 = NA_real_,
                         t(erro(matrix(d[, , p], ncol = dim(d)[2]))))
     do.call(rbind, c(linhas, list(todas)))
   }))
   tab$vezes <- tab$erro_real / tab$erro_ingenuo
-  arred <- c(lag1 = 3, lag5 = 3, lag10 = 3, sd = 4, ess = 0, erro_ingenuo = 4, erro_real = 4, vezes = 1)
+  arred <- c(rhat = 4, lag1 = 3, lag5 = 3, lag10 = 3, sd = 4, ess = 0,
+             erro_ingenuo = 4, erro_real = 4, vezes = 1)
   for (k in names(arred)) tab[[k]] <- round(tab[[k]], arred[[k]])
   rownames(tab) <- NULL
   tab
 }
 
-# Cada sorteio contra o seguinte (a correlacao com o "vetor deslocado"), dentro de cada cadeia
-salvar_lag_plot <- function(fit, arquivo) {
-  pars  <- c("d_hm", "d_h")
-  nomes <- c("delta[hm]", "delta[h]")
+# Scatterplot de theta estimado x theta real por tempo (t = 0, 1, ..., T-1)
+salvar_dispersao_thetas <- function(fit, verd, arquivo) {
+  res <- extrair_resumo_theta(fit, verd)
+  metricas <- do.call(rbind, lapply(sort(unique(res$tempo)), function(tp) {
+    sub <- res[res$tempo == tp, ]
+    m   <- avaliar_recuperacao(sub$verdadeiro, sub$mean)
+    data.frame(
+      tempo = tp,
+      painel = sprintf("t = %d | r = %s | RMSE = %s",
+                       tp, virgula(m[["correlacao"]], 3), virgula(m[["RMSE"]], 3))
+    )
+  }))
+  res <- merge(res, metricas, by = "tempo", sort = FALSE)
+  res$painel <- factor(res$painel, levels = metricas$painel)
+  res$grupo  <- factor(ifelse(res$usa_ia == 1L, "IA", "Controle"), levels = c("IA", "Controle"))
+
+  p <- ggplot2::ggplot(res, ggplot2::aes(verdadeiro, mean, colour = grupo)) +
+    ggplot2::geom_abline(linetype = "dashed", colour = "grey40") +
+    ggplot2::geom_point(size = 2, alpha = 0.8) +
+    ggplot2::facet_wrap(~ painel, nrow = 1) +
+    ggplot2::scale_colour_manual(values = c(IA = "#1B9E77", Controle = "#D95F02")) +
+    ggplot2::labs(x = expression(theta[real]), y = expression(hat(theta)~"(EAP Stan)"),
+                  colour = "Grupo") +
+    tema_diag()
+  if (!is.null(arquivo)) {
+    ggplot2::ggsave(arquivo, p, width = 3.8 * nrow(metricas), height = 4.2, dpi = 150, bg = "white")
+  }
+  p
+}
+
+# Scatterplot dos efeitos individuais (phi_ia e, no m2, d_hm_ia)
+salvar_dispersao_efeitos <- function(fit, verd, config, arquivo) {
+  idx <- verd$idx_ia
+  dfs <- list()
+
+  res_phi <- as.data.frame(fit$summary("phi_ia"))
+  m_phi   <- avaliar_recuperacao(verd$phi[idx], res_phi$mean)
+  dfs[[1]] <- data.frame(
+    painel     = sprintf("phi (IA) | r = %s | RMSE = %s",
+                         virgula(m_phi[["correlacao"]], 3), virgula(m_phi[["RMSE"]], 3)),
+    verdadeiro = verd$phi[idx],
+    estimado   = res_phi$mean
+  )
+
+  if (config$modelo == "m2") {
+    res_d <- as.data.frame(fit$summary("d_hm_ia"))
+    m_d   <- avaliar_recuperacao(verd$delta_hm[idx], res_d$mean)
+    dfs[[2]] <- data.frame(
+      painel     = sprintf("delta_hm (IA) | r = %s | RMSE = %s",
+                           virgula(m_d[["correlacao"]], 3), virgula(m_d[["RMSE"]], 3)),
+      verdadeiro = verd$delta_hm[idx],
+      estimado   = res_d$mean
+    )
+  }
+
+  df <- do.call(rbind, dfs)
+  df$painel <- factor(df$painel, levels = unique(df$painel))
+  p <- ggplot2::ggplot(df, ggplot2::aes(verdadeiro, estimado)) +
+    ggplot2::geom_abline(linetype = "dashed", colour = "grey40") +
+    ggplot2::geom_point(size = 2, alpha = 0.8, colour = "#1B9E77") +
+    ggplot2::facet_wrap(~ painel, scales = "free") +
+    ggplot2::labs(x = "Verdadeiro", y = "Estimado (EAP Stan)") +
+    tema_diag()
+  if (!is.null(arquivo)) {
+    ggplot2::ggsave(arquivo, p, width = 4.8 * length(dfs), height = 4.5, dpi = 150, bg = "white")
+  }
+  p
+}
+
+# Lag plot (sorteio t vs t+1) dos parametros globais
+salvar_lag_plot <- function(fit, pars, arquivo) {
+  nomes <- rotulos_globais(pars)
   d <- fit$draws(pars)
   n <- dim(d)[1]
   pares <- do.call(rbind, lapply(seq_along(pars), function(k) do.call(rbind, lapply(seq_len(dim(d)[2]), function(ch) {
@@ -229,7 +347,7 @@ salvar_lag_plot <- function(fit, arquivo) {
   pares$par <- factor(pares$par, levels = nomes)
   r <- sapply(nomes, function(nm) with(pares[pares$par == nm, ], cor(agora, seguinte)))
   rot <- data.frame(par = factor(nomes, levels = nomes), x = -Inf, y = Inf,
-                    texto = paste("correlação =", virgula(r)))
+                    texto = paste("correlacao =", virgula(r)))
   p <- ggplot2::ggplot(pares, ggplot2::aes(agora, seguinte)) +
     ggplot2::geom_point(size = 0.5, alpha = 0.25, colour = "grey25") +
     ggplot2::geom_abline(linetype = "dashed", colour = "#D95F02") +
@@ -237,42 +355,51 @@ salvar_lag_plot <- function(fit, arquivo) {
                        hjust = -0.1, vjust = 1.5, inherit.aes = FALSE) +
     ggplot2::facet_wrap(~ par, scales = "free", labeller = ggplot2::label_parsed) +
     ggplot2::labs(x = "Sorteio t", y = "Sorteio t + 1") +
-    tema_diag() +
-    ggplot2::theme(strip.text = ggplot2::element_text(size = 14))
-  ggplot2::ggsave(arquivo, p, width = 9, height = 4.5, dpi = 150, bg = "white")
+    tema_diag()
+  if (!is.null(arquivo)) {
+    ggplot2::ggsave(arquivo, p, width = max(5, 4.2 * length(pars)), height = 4.2, dpi = 150, bg = "white")
+  }
   p
 }
 
-# Traceplot de d_hm e d_h com um painel por cadeia
-salvar_traceplot_cadeias <- function(fit, verd, arquivo) {
-  d <- posterior::as_draws_df(fit$draws(c("d_hm", "d_h")))
-  nomes <- c("delta[hm]", "delta[h]")
-  cadeias <- data.frame(
-    cadeia   = factor(paste("Cadeia", rep(d$.chain, 2))),
-    iteracao = rep(d$.iteration, 2),
-    valor    = c(d$d_hm, d$d_h),
-    par      = factor(rep(nomes, each = nrow(d)), levels = nomes)
-  )
-  verdadeiro <- data.frame(par = factor(nomes, levels = nomes),
-                           valor = c(verd$delta_hm, verd$delta_h))
+# Traceplot dos parametros globais com um painel por cadeia
+salvar_traceplot_globais <- function(fit, verd, pars, arquivo) {
+  d     <- posterior::as_draws_df(fit$draws(pars))
+  nomes <- rotulos_globais(pars)
+  vals  <- verdadeiros_globais(verd, pars)
+  cadeias <- do.call(rbind, lapply(seq_along(pars), function(k) {
+    data.frame(
+      cadeia   = factor(paste("Cadeia", d$.chain)),
+      iteracao = d$.iteration,
+      valor    = d[[pars[k]]],
+      par      = factor(nomes[k], levels = nomes)
+    )
+  }))
+  verd_df <- data.frame(par = factor(nomes, levels = nomes), valor = vals)
+  verd_df <- verd_df[!is.na(verd_df$valor), , drop = FALSE]
+
   p <- ggplot2::ggplot(cadeias, ggplot2::aes(iteracao, valor, colour = cadeia)) +
     ggplot2::geom_line(linewidth = 0.3) +
-    ggplot2::geom_hline(data = verdadeiro, ggplot2::aes(yintercept = valor),
-                        linetype = "dashed", inherit.aes = FALSE) +
     ggplot2::facet_grid(par ~ cadeia, scales = "free_y", switch = "y",
                         labeller = ggplot2::labeller(par = ggplot2::label_parsed)) +
     ggplot2::scale_colour_brewer(palette = "Dark2", guide = "none") +
-    ggplot2::labs(x = "Iteração", y = NULL) +
+    ggplot2::labs(x = "Iteracao", y = NULL) +
     tema_diag()
-  ggplot2::ggsave(arquivo, p, width = 11, height = 5, dpi = 150, bg = "white")   # sem bg fica transparente no GitHub
+  if (nrow(verd_df) > 0) {
+    p <- p + ggplot2::geom_hline(data = verd_df, ggplot2::aes(yintercept = valor),
+                                 linetype = "dashed", inherit.aes = FALSE)
+  }
+  if (!is.null(arquivo)) {
+    ggplot2::ggsave(arquivo, p, width = 11, height = max(3.5, 2.4 * length(pars)), dpi = 150, bg = "white")
+  }
   p
 }
 
-# ACF de d_hm e d_h por cadeia; a faixa tracejada e o que e compativel com correlacao zero
-salvar_acf_cadeias <- function(fit, arquivo, lag_max = 30) {
-  a <- acf_por_cadeia(fit, c("d_hm", "d_h"), lag_max)
-  n <- dim(fit$draws("d_hm"))[1]
-  a$par <- factor(a$par, levels = c("d_hm", "d_h"), labels = c("delta[hm]", "delta[h]"))
+# ACF dos parametros globais por cadeia
+salvar_acf_globais <- function(fit, pars, arquivo, lag_max = 30) {
+  a <- acf_por_cadeia(fit, pars, lag_max)
+  n <- dim(fit$draws(pars[1]))[1]
+  a$par    <- factor(a$par, levels = pars, labels = rotulos_globais(pars))
   a$cadeia <- factor(paste("Cadeia", a$cadeia))
   p <- ggplot2::ggplot(a, ggplot2::aes(lag, acf)) +
     ggplot2::geom_hline(yintercept = 0, colour = "grey50") +
@@ -282,59 +409,119 @@ salvar_acf_cadeias <- function(fit, arquivo, lag_max = 30) {
                         labeller = ggplot2::labeller(par = ggplot2::label_parsed)) +
     ggplot2::labs(x = "Lag", y = NULL) +
     tema_diag()
-  ggplot2::ggsave(arquivo, p, width = 11, height = 5, dpi = 150, bg = "white")
+  if (!is.null(arquivo)) {
+    ggplot2::ggsave(arquivo, p, width = 11, height = max(3.5, 2.4 * length(pars)), dpi = 150, bg = "white")
+  }
   p
 }
 
-# Histograma do ESS dos phi (so quem usa a maquina); 400 e o minimo usual para 4 cadeias
-salvar_ess_phi <- function(fit, verd, arquivo) {
-  ess <- fit$summary("phi", "ess_bulk")$ess_bulk[verd$it == 1]
-  p <- ggplot2::ggplot(data.frame(ess), ggplot2::aes(ess)) +
+# Histogramas de R-hat e ESS para todos os parametros do modelo
+salvar_rhat_ess_hist <- function(conv_df, n_draws_total, arquivo) {
+  df <- rbind(
+    data.frame(metrica = "R-hat (Gelman-Rubin)", valor = conv_df$rhat),
+    data.frame(metrica = "ESS bulk", valor = conv_df$ess_bulk)
+  )
+  refs <- data.frame(
+    metrica = c("R-hat (Gelman-Rubin)", "ESS bulk", "ESS bulk"),
+    xint    = c(1.01, 400, 0.5 * n_draws_total),
+    cor     = c("#D95F02", "#D95F02", "#1F78B4")
+  )
+  p <- ggplot2::ggplot(df, ggplot2::aes(valor)) +
     ggplot2::geom_histogram(bins = 30, fill = "grey60", colour = "white") +
-    ggplot2::geom_vline(xintercept = 400, linetype = "dashed", colour = "#D95F02") +
-    ggplot2::labs(x = "ESS do phi de cada pessoa que usa a máquina", y = "Pessoas",
-                  subtitle = sprintf("mediana %s | mínimo %s | abaixo de 400: %s%%",
-                                     virgula(median(ess), 0), virgula(min(ess), 0),
-                                     virgula(100 * mean(ess < 400), 1))) +
-    ggplot2::theme_classic(base_family = "sans")
-  ggplot2::ggsave(arquivo, p, width = 7, height = 4.5, dpi = 150, bg = "white")
-  invisible(ess)
+    ggplot2::geom_vline(data = refs, ggplot2::aes(xintercept = xint),
+                        linetype = "dashed", colour = refs$cor) +
+    ggplot2::facet_wrap(~ metrica, scales = "free") +
+    ggplot2::labs(
+      x = NULL, y = "Parametros",
+      subtitle = sprintf("R-hat max = %s | ESS bulk min = %s (ref. laranja: 1,01 e 400; azul: 50%% de %d sorteios)",
+                         virgula(max(conv_df$rhat, na.rm = TRUE), 4),
+                         virgula(min(conv_df$ess_bulk, na.rm = TRUE), 0),
+                         n_draws_total)
+    ) +
+    tema_diag()
+  if (!is.null(arquivo)) {
+    ggplot2::ggsave(arquivo, p, width = 10, height = 4.5, dpi = 150, bg = "white")
+  }
+  p
 }
 
-# Os k phi mais perto e os k mais longe do verdadeiro (so quem usa a maquina)
-escolher_phi <- function(fit, verd, k = 3) {
-  usa  <- which(verd$it == 1)
-  est  <- fit$summary("phi", "mean")$mean
-  ord  <- usa[order(abs(est[usa] - verd$phi[usa]))]
-  i    <- c(head(ord, k), rev(tail(ord, k)))
-  data.frame(i = i, grupo = rep(c("perto", "longe"), each = k),
-             verdadeiro = verd$phi[i], estimado = est[i])
+# Seleciona os k individuos/tempos com MAIOR R-hat e os k com MAIOR |theta - theta_hat|
+escolher_thetas_diagnostico <- function(fit, verd, k = 3L) {
+  res <- extrair_resumo_theta(fit, verd)
+  top_rhat <- head(res[order(-res$rhat), ], k)
+  top_rhat$criterio <- "Maior R-hat"
+
+  top_diff <- head(res[order(-res$erro_abs), ], k)
+  top_diff$criterio <- "Maior |theta - theta_hat|"
+
+  esc <- rbind(top_rhat, top_diff)
+  esc$painel <- sprintf(
+    "%s: %s (t=%d)\nR-hat %s | ESS %s | real %s vs est %s",
+    esc$criterio, esc$variable, esc$tempo,
+    virgula(esc$rhat, 3), virgula(esc$ess_bulk, 0),
+    virgula(esc$verdadeiro, 2), virgula(esc$mean, 2)
+  )
+  rownames(esc) <- NULL
+  esc
 }
 
-rotulo_phi <- function(esc) {
-  sprintf("%s: phi[%d]\nverdadeiro %s | estimado %s",
-          esc$grupo, esc$i, virgula(esc$verdadeiro), virgula(esc$estimado))
-}
+# Traceplots dos individuos selecionados (maior R-hat e maior |theta - theta_hat|)
+salvar_cadeias_selecionadas <- function(fit, esc, arquivo) {
+  vars_uniq <- unique(esc$variable)
+  d <- posterior::as_draws_df(fit$draws(vars_uniq))
+  long <- do.call(rbind, lapply(seq_len(nrow(esc)), function(idx) {
+    v <- esc$variable[idx]
+    data.frame(
+      painel   = esc$painel[idx],
+      cadeia   = factor(d$.chain),
+      iteracao = d$.iteration,
+      valor    = d[[v]]
+    )
+  }))
+  long$painel <- factor(long$painel, levels = esc$painel)
+  verd_df <- data.frame(painel = factor(esc$painel, levels = esc$painel),
+                        valor  = esc$verdadeiro)
 
-# Cadeias dos phi escolhidos, com o valor verdadeiro tracejado
-salvar_cadeias_phi <- function(fit, esc, phi_max, arquivo) {
-  vars <- sprintf("phi[%d]", esc$i)
-  rot  <- rotulo_phi(esc)
-  d    <- posterior::as_draws_df(fit$draws(vars))
-  long <- do.call(rbind, lapply(seq_along(vars), function(k) data.frame(
-    painel = rot[k], cadeia = factor(d$.chain), iteracao = d$.iteration, valor = d[[vars[k]]])))
-  long$painel <- factor(long$painel, levels = rot)
-  verdadeiro  <- data.frame(painel = factor(rot, levels = rot), valor = esc$verdadeiro)
   p <- ggplot2::ggplot(long, ggplot2::aes(iteracao, valor, colour = cadeia)) +
     ggplot2::geom_line(linewidth = 0.25, alpha = 0.7) +
-    ggplot2::geom_hline(data = verdadeiro, ggplot2::aes(yintercept = valor),
+    ggplot2::geom_hline(data = verd_df, ggplot2::aes(yintercept = valor),
                         linetype = "dashed", inherit.aes = FALSE) +
-    ggplot2::facet_wrap(~ painel, ncol = 3) +
-    ggplot2::scale_y_continuous(limits = c(-phi_max, phi_max)) +
+    ggplot2::facet_wrap(~ painel, ncol = 3, scales = "free_y") +
     ggplot2::scale_colour_brewer(palette = "Dark2") +
     ggplot2::guides(colour = ggplot2::guide_legend(override.aes = list(linewidth = 1.5, alpha = 1))) +
-    ggplot2::labs(x = "Iteração", y = NULL, colour = "Cadeia") +
-    tema_diag()
-  ggplot2::ggsave(arquivo, p, width = 11, height = 6, dpi = 150, bg = "white")
+    ggplot2::labs(x = "Iteracao", y = NULL, colour = "Cadeia") +
+    tema_diag() +
+    ggplot2::theme(strip.text = ggplot2::element_text(size = 8.5))
+  if (!is.null(arquivo)) {
+    ggplot2::ggsave(arquivo, p, width = 12, height = 6.5, dpi = 150, bg = "white")
+  }
+  p
+}
+
+# ACF dos individuos selecionados (media das cadeias ou por cadeia)
+salvar_acf_selecionadas <- function(fit, esc, arquivo, lag_max = 30) {
+  vars_uniq <- unique(esc$variable)
+  a_raw <- acf_por_cadeia(fit, vars_uniq, lag_max)
+  n <- dim(fit$draws(vars_uniq[1]))[1]
+  a <- do.call(rbind, lapply(seq_len(nrow(esc)), function(idx) {
+    sub <- a_raw[a_raw$par == esc$variable[idx], ]
+    sub$painel <- esc$painel[idx]
+    sub
+  }))
+  a$painel <- factor(a$painel, levels = esc$painel)
+  a$cadeia <- factor(a$cadeia)
+
+  p <- ggplot2::ggplot(a, ggplot2::aes(lag, acf, colour = cadeia)) +
+    ggplot2::geom_hline(yintercept = 0, colour = "grey50") +
+    ggplot2::geom_hline(yintercept = c(-1, 1) * 1.96 / sqrt(n), linetype = "dashed", colour = "#1F78B4") +
+    ggplot2::geom_line(linewidth = 0.5, alpha = 0.8) +
+    ggplot2::facet_wrap(~ painel, ncol = 3) +
+    ggplot2::scale_colour_brewer(palette = "Dark2") +
+    ggplot2::labs(x = "Lag", y = "ACF", colour = "Cadeia") +
+    tema_diag() +
+    ggplot2::theme(strip.text = ggplot2::element_text(size = 8.5))
+  if (!is.null(arquivo)) {
+    ggplot2::ggsave(arquivo, p, width = 12, height = 6.5, dpi = 150, bg = "white")
+  }
   p
 }

@@ -1,33 +1,48 @@
+# Etapa 4: diagnosticos completos das cadeias (Gelman-Rubin R-hat, ESS, ACF, cadeias)
 library(cmdstanr)
 source("R/config.R")
 source("R/funcoes.R")
 
-# Pasta da simulacao e ajuste do Stan (precisa ter rodado o 03)
 pasta   <- pasta_simulacao(config)
 arq_fit <- file.path(pasta, "fit_stan.rds")
-if (!file.exists(arq_fit)) stop("Nao achei ", arq_fit, ". Rode o 03 antes.")
+if (!file.exists(arq_fit)) stop("Nao achei ", arq_fit, ". Rode scripts/03_recuperacao_stan.R antes.")
+
 fit  <- readRDS(arq_fit)
 verd <- readRDS(file.path(pasta, "simulacao.rds"))$verdadeiros
+pars <- parametros_globais(config)
 
-# Autocorrelacao na mao (cadeia com ela mesma deslocada) x acf(), cadeia 1 do d_hm
-x <- cadeia(fit, "d_hm", 1)
-data.frame(lag    = c(1, 5, 10),
-           na_mao = sapply(c(1, 5, 10), autocor_na_mao, x = x),
-           acf    = acf(x, lag.max = 10, plot = FALSE)$acf[c(2, 6, 11)])
+# 1. Tabela de autocorrelacao, R-hat, ESS e erro de Monte Carlo dos parametros globais
+tab_acf <- tabela_autocorrelacao(fit, pars)
+print(tab_acf)
+options(scipen = 999)
+write.csv2(tab_acf, file.path(pasta, "autocorrelacao_globais.csv"), row.names = FALSE, na = "")
 
-# d_hm e d_h: autocorrelacao, ESS e erro de Monte Carlo por cadeia,
-# sorteio x seguinte, traceplot e ACF com as cadeias separadas
-tab_acf <- tabela_autocorrelacao(fit)
-tab_acf
-options(scipen = 999)   # sem notacao cientifica no csv (7e-04 vira 0,0007)
-write.csv2(tab_acf, file.path(pasta, "autocorrelacao.csv"), row.names = FALSE, na = "")
-salvar_lag_plot(fit, file.path(pasta, "sorteio_seguinte.png"))
-salvar_traceplot_cadeias(fit, verd, file.path(pasta, "traceplot_cadeias.png"))
-salvar_acf_cadeias(fit, file.path(pasta, "acf_cadeias.png"))
+# 2. Graficos dos parametros globais (lag plot, traceplot e ACF por cadeia)
+salvar_lag_plot(fit, pars, file.path(pasta, "sorteio_seguinte_globais.png"))
+salvar_traceplot_globais(fit, verd, pars, file.path(pasta, "traceplot_globais.png"))
+salvar_acf_globais(fit, pars, file.path(pasta, "acf_globais.png"))
 
-# phi: ESS de quem usa a maquina e cadeias de 3 que ficaram perto e 3 longe do verdadeiro
-ess_phi <- salvar_ess_phi(fit, verd, file.path(pasta, "ess_phi.png"))
-summary(ess_phi)
-escolhidos <- escolher_phi(fit, verd)
-escolhidos
-salvar_cadeias_phi(fit, escolhidos, config$phi_max, file.path(pasta, "cadeias_phi.png"))
+# 3. Distribuicao geral de R-hat e ESS de todos os parametros do modelo
+conv <- resumo_convergencia(fit, config)
+salvar_rhat_ess_hist(
+  conv$por_parametro,
+  n_draws_total = conv$geral$n_draws_total,
+  arquivo       = file.path(pasta, "rhat_ess_hist.png")
+)
+
+# 4. Cadeias e ACF focados nos individuos com:
+#    (1) Maior R-hat de Gelman-Rubin
+#    (2) Maior divergencia |theta - theta_hat|
+escolhidos <- escolher_thetas_diagnostico(fit, verd, k = 3L)
+print(escolhidos[, c("criterio", "variable", "tempo", "verdadeiro", "mean", "erro_abs", "rhat", "ess_bulk")],
+      digits = 3, row.names = FALSE)
+write.csv2(
+  escolhidos[, c("criterio", "variable", "i", "tempo", "usa_ia", "verdadeiro", "mean", "erro_abs", "rhat", "ess_bulk")],
+  file.path(pasta, "individuos_criticos.csv"),
+  row.names = FALSE
+)
+
+salvar_cadeias_selecionadas(fit, escolhidos, file.path(pasta, "cadeias_individuos_criticos.png"))
+salvar_acf_selecionadas(fit, escolhidos, file.path(pasta, "acf_individuos_criticos.png"))
+
+message("Diagnosticos salvos em: ", pasta)

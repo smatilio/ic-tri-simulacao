@@ -1,0 +1,2 @@
+"n_parametros";"n_draws_total";"rhat_max";"rhat_mediana";"pct_rhat_gt_1_01";"pct_rhat_gt_1_05";"ess_bulk_min";"ess_bulk_mediana";"pct_ess_lt_400";"pct_ess_lt_50pct";"ess_tail_min";"divergencias";"max_treedepth";"tempo_seg"
+249;4000;1,00533684826911;1,00070399671145;0;0;2084,51728396837;5877,81260153029;0;0;2162,90435525789;0;0;30,01
