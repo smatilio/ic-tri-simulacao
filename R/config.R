@@ -1,43 +1,74 @@
-# Parametros da simulacao
+# Parametros da simulacao (modelos modulares - reuniao 03/12/2026)
 #
-# Troque `cenario` para testar mais pessoas e mais itens (pedido do prof).
-# "base" reproduz o README: 1000 pessoas e 30 itens.
+# Escolha o modelo, a prior de delta (para m2) e o tamanho da grade:
+#   - modelo:      "m1" (base homogeneo positivo) ou "m2" (delta individual em R)
+#   - prior_delta: "padrao" (N(0,1), sem hierarquia) ou "hierarquica" (N(mu, sigma))
+#                  [ignorado em m1, onde delta_hm e escalar positivo]
+#   - n_ind:       50 (padrao da reuniao)
+#   - n_itens:     5, 10 ou 15
+#   - n_tempos:    3 (t = 0, 1, 2) ou 4 (t = 0, 1, 2, 3)
+#
+# Tambem e possivel sobrescrever via variaveis de ambiente (usado no 06_rodar_grade.R):
+#   MODELO, PRIOR_DELTA, N_IND, N_ITENS, N_TEMPOS, SEED, ITER_WARMUP, ITER_SAMPLING
 
-cenario <- "base"
+env_chr <- function(nome, padrao) {
+  v <- Sys.getenv(nome, unset = "")
+  if (nzchar(v)) v else padrao
+}
+env_int <- function(nome, padrao) as.integer(env_chr(nome, as.character(padrao)))
 
-cenarios <- list(
-  base   = list(n_ind = 1000, n_itens = 30),
-  medio  = list(n_ind = 2000, n_itens = 50),
-  grande = list(n_ind = 4000, n_itens = 80)
-)
+modelo      <- env_chr("MODELO", "m1")
+prior_delta <- env_chr("PRIOR_DELTA", if (modelo == "m1") "global" else "normal")
 
-if (!cenario %in% names(cenarios)) {
-  stop("cenario desconhecido. Use: ", paste(names(cenarios), collapse = ", "))
+arquivo_stan_para <- function(modelo, prior_delta) {
+  if (modelo == "m1") return("stan/m1_base.stan")
+  if (modelo == "m2" && prior_delta == "normal")      return("stan/m2_normal.stan")
+  if (modelo == "m2" && prior_delta == "hierarquica") return("stan/m2_hierarquico.stan")
+  stop("Combinacao invalida: modelo = '", modelo, "', prior_delta = '", prior_delta, "'.")
 }
 
 config <- list(
-  seed    = 15,
-  cenario = cenario,
+  seed        = env_int("SEED", 15L),
+  modelo      = modelo,
+  prior_delta = prior_delta,
 
-  n_ind    = cenarios[[cenario]]$n_ind,
-  n_itens  = cenarios[[cenario]]$n_itens,
-  p_uso    = 0.9,    # proporcao de individuos que usam a maquina
-  delta_hm = 0.5,    # efeito humano-maquina
-  delta_h  = 0.1,    # efeito humano (comum a todos)
-  phi_max  = 1,      # phi ~ U(-phi_max, phi_max)
+  # Grade da reuniao: 50 respondentes x (5, 10, 15 itens) x (3 ou 4 tempos)
+  n_ind    = env_int("N_IND", 50L),
+  n_itens  = env_int("N_ITENS", 10L),
+  n_tempos = env_int("N_TEMPOS", 3L),
+  p_uso    = 0.9,    # proporcao de individuos que usam a IA
 
-  # Vai no fim do nome da pasta, para quando muda o codigo e nao os valores
-  rotulo = "",
+  # Parametros verdadeiros da geracao de dados
+  delta_hm    = 0.5, # usado em m1 (ganho inicial homogeneo positivo)
+  mu_delta    = 0.5, # usado em m2 (media populacional de delta_i^{hm})
+  sigma_delta = 0.5, # usado em m2 (desvio padrao populacional de delta_i^{hm})
+  delta_h     = 0.1, # efeito humano comum por passo de tempo (acumulado: t * delta_h)
+  phi_alpha   = 2,   # prior e geracao de phi ~ Beta(phi_alpha, phi_beta) em (0, 1)
+  phi_beta    = 2,
 
-  # Stan: o ajuste e a parte lenta.
-  # ITER_WARMUP / ITER_SAMPLING no ambiente permitem um teste curto (ex.: 250).
+  # Como passar a e b fixos para o Stan:
+  # "mirt" (padrao pedido pelo prof: estimados no t=0) ou "verdadeiro" (diagnostico)
+  itens_fixos = env_chr("ITENS_FIXOS", "mirt"),
+
+  # Sufixo opcional no nome da pasta de saida
+  rotulo = env_chr("ROTULO", ""),
+
+  # Relatorio 100% PDF: sempre salva no mesmo caminho (substitui o anterior)
+  relatorio = list(
+    arquivo      = env_chr("RELATORIO_PDF", "output/relatorio_simulacoes.pdf"),
+    modo         = env_chr("MODO_RELATORIO", "completo"), # "completo" (todos) ou "executivo"
+    incluir_acf  = identical(env_chr("INCLUIR_ACF", "0"), "1")
+  ),
+
+  # Stan
   stan = list(
-    modelo            = "stan/modelo_tri.stan",
-    chains            = 4,
-    iter_warmup       = as.integer(Sys.getenv("ITER_WARMUP", "1000")),
-    iter_sampling     = as.integer(Sys.getenv("ITER_SAMPLING", "1000")),
-    threads_per_chain = 1,    # 1 = sem paralelismo dentro da cadeia; NA = nucleos fisicos / cadeias
-    usar_init_mirt    = TRUE, # comeca o Stan perto da solucao do mirt (tempo 0)
+    modelo            = arquivo_stan_para(modelo, prior_delta),
+    chains            = 4L,
+    iter_warmup       = env_int("ITER_WARMUP", 1000L),
+    iter_sampling     = env_int("ITER_SAMPLING", 1000L),
+    adapt_delta       = 0.90,
+    threads_per_chain = 1L,
+    usar_init_mirt    = TRUE,
     salvar_fit        = TRUE
   )
 )

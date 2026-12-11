@@ -1,0 +1,30 @@
+simulacao: m2_normal_N50_J10_T4
+data: 2026-12-10 12:54
+commit: 327e5e3 (com alteracoes sem commit)
+
+seed = 15
+modelo = m2
+prior_delta = normal
+n_ind = 50
+n_itens = 10
+n_tempos = 4
+p_uso = 0.9
+delta_hm = 0.5
+mu_delta = 0.5
+sigma_delta = 0.5
+delta_h = 0.1
+phi_alpha = 2
+phi_beta = 2
+itens_fixos = mirt
+rotulo = 
+relatorio.arquivo = output/relatorio_simulacoes.pdf
+relatorio.modo = completo
+relatorio.incluir_acf = FALSE
+stan.modelo = stan/m2_normal.stan
+stan.chains = 4
+stan.iter_warmup = 1000
+stan.iter_sampling = 1000
+stan.adapt_delta = 0.9
+stan.threads_per_chain = 1
+stan.usar_init_mirt = TRUE
+stan.salvar_fit = TRUE
