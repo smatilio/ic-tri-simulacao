@@ -1,8 +1,9 @@
 # Parametros da simulacao (modelos modulares - reuniao 03/12/2026)
 #
-# Escolha o modelo, a prior de delta (para m2) e o tamanho da grade:
-#   - modelo:      "m1" (base homogeneo positivo) ou "m2" (delta individual em R)
-#   - prior_delta: "padrao" (N(0,1), sem hierarquia) ou "hierarquica" (N(mu, sigma))
+# Escolha o modelo, a prior de delta (para m2 e m3) e o tamanho da grade:
+#   - modelo:      "m1" (base homogeneo positivo), "m2" (delta individual em R)
+#                  ou "m3" (delta livre por pessoa e por tempo, sem phi)
+#   - prior_delta: "normal" (N(0,1), sem hierarquia) ou "hierarquica" (N(mu, sigma))
 #                  [ignorado em m1, onde delta_hm e escalar positivo]
 #   - n_ind:       50 (padrao da reuniao)
 #   - n_itens:     5, 10 ou 15
@@ -24,6 +25,8 @@ arquivo_stan_para <- function(modelo, prior_delta) {
   if (modelo == "m1") return("stan/m1_base.stan")
   if (modelo == "m2" && prior_delta == "normal")      return("stan/m2_normal.stan")
   if (modelo == "m2" && prior_delta == "hierarquica") return("stan/m2_hierarquico.stan")
+  if (modelo == "m3" && prior_delta == "normal")      return("stan/m3_normal.stan")
+  if (modelo == "m3" && prior_delta == "hierarquica") return("stan/m3_hierarquico.stan")
   stop("Combinacao invalida: modelo = '", modelo, "', prior_delta = '", prior_delta, "'.")
 }
 
@@ -41,7 +44,8 @@ config <- list(
   # Parametros verdadeiros da geracao de dados
   delta_hm    = 0.5, # usado em m1 (ganho inicial homogeneo positivo)
   mu_delta    = 0.5, # usado em m2 (media populacional de delta_i^{hm})
-  sigma_delta = 0.5, # usado em m2 (desvio padrao populacional de delta_i^{hm})
+  mu_delta_t  = c(0.5, 0.25, 0.15), # usado em m3 (media de delta_{i,t}^{hm} em t = 1, 2, 3)
+  sigma_delta = 0.5, # usado em m2 e m3 (desvio padrao populacional do efeito da IA)
   delta_h     = 0.1, # efeito humano comum por passo de tempo (acumulado: t * delta_h)
   phi_alpha   = 2,   # prior e geracao de phi ~ Beta(phi_alpha, phi_beta) em (0, 1)
   phi_beta    = 2,

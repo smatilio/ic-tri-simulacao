@@ -18,7 +18,9 @@ library(ggplot2)
 source("R/config.R")
 source("R/funcoes.R")
 
-arq_resumo <- "output/resumo_grade_m1_m2.csv"
+# A grade vem de GRADE (ver 06_rodar_grade.R); o padrao sao os Modelos 1 e 2
+sufixo     <- sufixo_grade()
+arq_resumo <- sprintf("output/resumo_grade_%s.csv", sufixo)
 if (!file.exists(arq_resumo)) {
   stop("Nao encontrei ", arq_resumo, ". Rode scripts/06_rodar_grade.R antes.")
 }
@@ -27,6 +29,10 @@ tab <- read.csv2(arq_resumo, stringsAsFactors = FALSE)
 if (nrow(tab) == 0L) stop("O arquivo ", arq_resumo, " esta vazio.")
 
 arq_pdf        <- config$relatorio$arquivo
+# O PDF dos Modelos 1 e 2 mantem o nome padrao; outras grades ganham o sufixo (ex.: _m3)
+if (!nzchar(Sys.getenv("RELATORIO_PDF")) && sufixo != "m1_m2") {
+  arq_pdf <- sub("\\.pdf$", sprintf("_%s.pdf", sufixo), arq_pdf)
+}
 modo_relatorio <- tolower(config$relatorio$modo)
 incluir_acf    <- isTRUE(config$relatorio$incluir_acf)
 if (!modo_relatorio %in% c("completo", "executivo")) {
@@ -54,11 +60,55 @@ nome_modelo_legivel <- function(modelo, prior_delta) {
     if (m == "m1") return("M1 (Base)")
     if (m == "m2" && p == "normal") return("M2 Normal")
     if (m == "m2" && p == "hierarquica") return("M2 Hierarquico")
+    if (m == "m3" && p == "normal") return("M3 Normal")
+    if (m == "m3" && p == "hierarquica") return("M3 Hierarquico")
     paste(m, p)
   }, modelo, prior_delta, USE.NAMES = FALSE)
 }
 
 tab$modelo_label <- nome_modelo_legivel(tab$modelo, tab$prior_delta)
+
+# Branch atual lido direto do .git (funciona mesmo sem o git no PATH)
+branch_atual <- tryCatch(sub("^ref: refs/heads/", "", readLines(".git/HEAD", n = 1L, warn = FALSE)),
+                         error = function(e) "?")
+
+# Textos da capa conforme os modelos da grade ---------------------------------
+
+fam <- if (all(tab$modelo == "m3")) {
+  list(
+    titulo  = "Modelo 3",
+    arquitetura = paste(
+      "O Modelo 3 segue o mesmo contrato de R/simuladores.R (simular_m3) e a mesma verossimilhanca dos",
+      "Modelos 1 e 2; com a mesma seed, theta_0 e o grupo que usa IA sao identicos aos dos outros modelos.",
+      "Este PDF e gerado pelo script scripts/07_gerar_relatorio.R com GRADE = m3_normal,m3_hierarquica."
+    ),
+    titulo_efeitos = "Efeitos individuais da IA em cada tempo (delta_hm,ia)",
+    efeitos = "Os efeitos individuais da IA (delta_hm,ia, um por tempo) sao estimados apenas para ",
+    equacao = expression(theta[i*","*t] == theta[i*","*0] + I[i] %.% delta[i*","*t]^{hm} + t %.% delta[h] ~~~~ (para ~ t >= 1)),
+    bullets = c(
+      "- theta_{i,0}: habilidade inicial do individuo i antes do uso de IA (tempo t = 0).",
+      "- I_i in {0, 1}: indicador de uso de IA (1 = usuario de IA; 0 = grupo controle).",
+      "- delta_{i,t} (delta_hm): efeito da IA na pessoa i no tempo t, livre e de qualquer sinal (sem phi).",
+      "- mu_t e sigma (versao hierarquica): efeito medio da IA em cada tempo e variacao entre pessoas.",
+      "- delta_h: efeito humano comum a todos por passo de tempo (acumulado como 1*delta_h, 2*delta_h, 3*delta_h)."
+    )
+  )
+} else {
+  list(
+    titulo  = "Modelos 1 e 2",
+    arquitetura = "A geracao de dados foi modularizada em R/simuladores.R com contrato padronizado para permitir o desenvolvimento paralelo dos Modelos 3 e 4 em outras branches. Este PDF e gerado diretamente pelo script scripts/07_gerar_relatorio.R, sempre substituindo o mesmo arquivo configurado em R/config.R.",
+    titulo_efeitos = "Efeitos individuais da IA (phi_ia / delta_hm,ia)",
+    efeitos = "Os efeitos individuais da IA (phi_ia e delta_hm,ia) sao estimados apenas para ",
+    equacao = expression(theta[i*","*t] == theta[i*","*0] + I[i] %.% delta %.% phi[i]^{t - 1} + t %.% delta[h] ~~~~ (para ~ t >= 1)),
+    bullets = c(
+      "- theta_{i,0}: habilidade inicial do individuo i antes do uso de IA (tempo t = 0).",
+      "- I_i in {0, 1}: indicador de uso de IA (1 = usuario de IA; 0 = grupo controle).",
+      "- delta (delta_hm): ganho imediato de habilidade ao usar a IA no tempo t = 1.",
+      "- phi_i in (0, 1): taxa de retencao/esquecimento nos tempos seguintes (t = 2, 3), prior Beta(2, 2).",
+      "- delta_h: efeito humano comum a todos por passo de tempo (acumulado como 1*delta_h, 2*delta_h, 3*delta_h)."
+    )
+  )
+}
 
 # Metadados reais da simulacao -----------------------------------------------
 
@@ -119,7 +169,7 @@ tab_glob <- if (length(lista_glob) > 0L) do.call(rbind, lista_glob) else data.fr
 if (modo_relatorio == "completo") {
   indices_pranchas <- which(tab$status == "ok")
 } else {
-  destaques <- c("m2_hierarquica_N50_J15_T4", "m1_N50_J15_T4")
+  destaques <- c("m2_hierarquica_N50_J15_T4", "m1_N50_J15_T4", "m3_hierarquica_N50_J15_T4")
   indices_pranchas <- which(tab$cenario %in% destaques & tab$status == "ok")
   if (length(indices_pranchas) == 0L) indices_pranchas <- head(which(tab$status == "ok"), 2L)
 }
@@ -130,8 +180,8 @@ desenhar_rodape <- function(pag_atual, total_pags) {
   grid.lines(x = unit(c(0.05, 0.95), "npc"), y = unit(c(0.032, 0.032), "npc"),
              gp = gpar(col = "#E2E8F0", lwd = 0.8))
   grid.text(
-    sprintf("IC TRI - Modelos 1 e 2 (branch andrei/modelos-1-2)  |  Gerado em %s",
-            format(Sys.time(), "%d/%m/%Y %H:%M")),
+    sprintf("IC TRI - %s (branch %s)  |  Gerado em %s",
+            fam$titulo, branch_atual, format(Sys.time(), "%d/%m/%Y %H:%M")),
     x = unit(0.05, "npc"), y = unit(0.02, "npc"), just = "left",
     gp = gpar(col = "#64748B", fontsize = 7)
   )
@@ -237,7 +287,7 @@ grid.newpage()
 grid.rect(x = unit(0.5, "npc"), y = unit(0.945, "npc"),
           width = unit(0.90, "npc"), height = unit(0.075, "npc"),
           gp = gpar(fill = "#0F172A", col = NA))
-grid.text("IC TRI - Consolidacao dos Resultados (Modelos 1 e 2)",
+grid.text(sprintf("IC TRI - Consolidacao dos Resultados (%s)", fam$titulo),
           x = unit(0.07, "npc"), y = unit(0.958, "npc"), just = c("left", "center"),
           gp = gpar(col = "#FFFFFF", fontsize = 15, fontface = "bold"))
 grid.text("Simulacao longitudinal de habilidade sob uso de IA (2PL no mirt + inferencia Bayesiana no Stan)",
@@ -250,8 +300,8 @@ grid.roundrect(x = unit(0.5, "npc"), y = unit(0.875, "npc"),
                r = unit(2, "mm"),
                gp = gpar(fill = "#F8FAFC", col = "#CBD5E1", lwd = 0.8))
 grid.text(
-  sprintf("Branch: andrei/modelos-1-2   |   Grade: N = %s  x  J in {%s}  x  T in {%s} (%d cenarios)   |   Seed: %s (p_uso = %s)",
-          ns_unicos, js_unicos, ts_unicos, n_total, info_sim$seed, info_sim$p_uso),
+  sprintf("Branch: %s   |   Grade: N = %s  x  J in {%s}  x  T in {%s} (%d cenarios)   |   Seed: %s (p_uso = %s)",
+          branch_atual, ns_unicos, js_unicos, ts_unicos, n_total, info_sim$seed, info_sim$p_uso),
   x = unit(0.5, "npc"), y = unit(0.875, "npc"),
   gp = gpar(col = "#334155", fontsize = 8.2, fontface = "bold")
 )
@@ -275,7 +325,8 @@ desenhar_kpi(xs_kpi[4], 0.795, 0.21, 0.082,
              if (n_mirt_err == 0) "#15803D" else "#B45309")
 
 # Secao 1
-desenhar_secao("1. Contexto do Experimento e Especificacao dos 3 Modelos", 0.718)
+desenhar_secao(sprintf("1. Contexto do Experimento e Especificacao dos %d Modelos",
+                       length(unique(tab$modelo_label))), 0.718)
 
 txt_ctx <- paste(
   strwrap(
@@ -284,7 +335,7 @@ txt_ctx <- paste(
       "verdadeiros em uma grade longitudinal de ", n_total, " cenarios (N = ", ns_unicos,
       " respondentes). Os parametros dos itens (discriminacao a e dificuldade b) sao estimados ",
       "no tempo inicial (t = 0) via modelo logistico de 2 parametros (2PL) no pacote mirt e entram ",
-      "fixos no Stan. Os efeitos individuais da IA (phi_ia e delta_hm,ia) sao estimados apenas para ",
+      "fixos no Stan. ", fam$efeitos,
       "os usuarios de IA (N_ia), mantendo a otimizacao de verossimilhanca com bernoulli_logit_glm e reduce_sum."
     ), width = 108
   ),
@@ -301,39 +352,42 @@ grid.rect(x = unit(0.053, "npc"), y = unit(0.578, "npc"),
           width = unit(0.006, "npc"), height = unit(0.044, "npc"),
           gp = gpar(fill = "#1D4ED8", col = NA))
 grid.text(
-  expression(theta[i*","*t] == theta[i*","*0] + I[i] %.% delta %.% phi[i]^{t - 1} + t %.% delta[h] ~~~~ (para ~ t >= 1)),
+  fam$equacao,
   x = unit(0.08, "npc"), y = unit(0.578, "npc"), just = c("left", "center"),
   gp = gpar(col = "#0F172A", fontsize = 11)
 )
 
 # Legenda de simbolos
-bullets <- c(
-  "- theta_{i,0}: habilidade inicial do individuo i antes do uso de IA (tempo t = 0).",
-  "- I_i in {0, 1}: indicador de uso de IA (1 = usuario de IA; 0 = grupo controle).",
-  "- delta (delta_hm): ganho imediato de habilidade ao usar a IA no tempo t = 1.",
-  "- phi_i in (0, 1): taxa de retencao/esquecimento nos tempos seguintes (t = 2, 3), prior Beta(2, 2).",
-  "- delta_h: efeito humano comum a todos por passo de tempo (acumulado como 1*delta_h, 2*delta_h, 3*delta_h)."
-)
-grid.text(paste(bullets, collapse = "\n"),
+grid.text(paste(fam$bullets, collapse = "\n"),
           x = unit(0.06, "npc"), y = unit(0.538, "npc"), just = c("left", "top"),
           gp = gpar(col = "#334155", fontsize = 8.2, lineheight = 1.42))
 
-# Tabela de especificacao dos 3 modelos
-df_spec <- data.frame(
-  `Modelo / Variante` = c("Modelo 1 (Base)", "Modelo 2 (Sem hierarquia)", "Modelo 2 (Com hierarquia)"),
-  `Arquivo Stan`      = c("stan/m1_base.stan", "stan/m2_normal.stan", "stan/m2_hierarquico.stan"),
+# Tabela de especificacao (so as variantes que estao na grade)
+mu_t_txt  <- paste(fmt_num(config$mu_delta_t, 2), collapse = "; ")
+spec_todos <- data.frame(
+  espec = c("m1", "m2_normal", "m2_hierarquica", "m3_normal", "m3_hierarquica"),
+  `Modelo / Variante` = c("Modelo 1 (Base)", "Modelo 2 (Sem hierarquia)", "Modelo 2 (Com hierarquia)",
+                          "Modelo 3 (Sem hierarquia)", "Modelo 3 (Com hierarquia)"),
+  `Arquivo Stan`      = c("stan/m1_base.stan", "stan/m2_normal.stan", "stan/m2_hierarquico.stan",
+                          "stan/m3_normal.stan", "stan/m3_hierarquico.stan"),
   `Como modela delta` = c(
     "Escalar unico positivo:\ndelta_hm ~ half-N(0, 1)",
     "Individual livre em R:\ndelta_i ~ N(0, 1) indep.",
-    "Nao-centrada: delta_i = mu + sigma*z_i\nmu ~ N(0,1); sigma ~ half-N(0,1)"
+    "Nao-centrada: delta_i = mu + sigma*z_i\nmu ~ N(0,1); sigma ~ half-N(0,1)",
+    "Livre por pessoa e tempo:\ndelta_it ~ N(0, 1) indep.",
+    "Nao-centrada:\ndelta_it = mu_t + sigma*z_it\nmu_t ~ N(0,1); sigma ~ half-N(0,1)"
   ),
   `Valores na simulacao` = c(
     "delta_hm = 0,5; delta_h = 0,1\nphi_i ~ Beta(2, 2)",
     "delta_i ~ N(0,5; 0,5); delta_h = 0,1\nphi_i ~ Beta(2, 2)",
-    "mu = 0,5; sigma = 0,5; delta_h = 0,1\nphi_i ~ Beta(2, 2)"
+    "mu = 0,5; sigma = 0,5; delta_h = 0,1\nphi_i ~ Beta(2, 2)",
+    rep(sprintf("delta_it ~ N(mu_t; %s); delta_h = %s\nmu_t = %s (sem phi)",
+                fmt_num(config$sigma_delta, 1), fmt_num(config$delta_h, 1), mu_t_txt), 2)
   ),
   check.names = FALSE
 )
+especs_tab <- unique(ifelse(tab$modelo == "m1", "m1", paste(tab$modelo, tab$prior_delta, sep = "_")))
+df_spec    <- spec_todos[spec_todos$espec %in% especs_tab, -1]
 tg_spec <- tableGrob(df_spec, rows = NULL, theme = tema_tabela(tam = 7.8, pad_y = 4.2))
 tg_spec$widths <- unit(c(0.18, 0.20, 0.26, 0.26), "npc")
 pushViewport(viewport(x = 0.5, y = 0.31, width = 0.90, height = 0.22))
@@ -343,7 +397,7 @@ popViewport()
 desenhar_caixa(
   x = 0.5, y = 0.13, w = 0.90, h = 0.095,
   titulo  = "Arquitetura Modular e Reprodutibilidade",
-  texto   = "A geracao de dados foi modularizada em R/simuladores.R com contrato padronizado para permitir o desenvolvimento paralelo dos Modelos 3 e 4 em outras branches. Este PDF e gerado diretamente pelo script scripts/07_gerar_relatorio.R, sempre substituindo o mesmo arquivo configurado em R/config.R.",
+  texto   = fam$arquitetura,
   bg = "#EFF6FF", borda = "#BFDBFE", cor_txt = "#1E3A8A"
 )
 
@@ -355,7 +409,7 @@ desenhar_rodape(pag_atual, total_pags)
 pag_atual <- pag_atual + 1L
 grid.newpage()
 
-desenhar_secao("2. Tabela Consolidada da Grade (output/resumo_grade_m1_m2.csv)", 0.935)
+desenhar_secao(sprintf("2. Tabela Consolidada da Grade (%s)", arq_resumo), 0.935)
 grid.text(
   sprintf("Linhas em amarelo indicam cenarios onde o mirt nao convergiu em t = 0. Menor ESS bulk: %s  |  Max %% de parametros com ESS < 50%% dos sorteios: %s%%.",
           fmt_int(ess_min_g), fmt_num(pct_ess50, 1)),
@@ -381,14 +435,24 @@ df_tab18 <- data.frame(
   `t(s)`  = fmt_num(tab$tempo_seg, 1),
   check.names = FALSE
 )
+larguras <- c(0.220, 0.110, 0.032, 0.030, 0.056, 0.064, 0.056,
+              0.056, 0.056, 0.056, 0.056, 0.056, 0.056, 0.048)
+
+# Sem phi (Modelo 3): tira a coluna vazia e explica r(d), que vira media entre os tempos
+if (all(is.na(tab$cor_phi_ia))) {
+  larguras <- larguras[names(df_tab18) != "r(phi)"]
+  df_tab18$`r(phi)` <- NULL
+  grid.text("r(d): media das correlacoes de delta_hm,ia entre os tempos (um efeito por tempo).",
+            x = unit(0.05, "npc"), y = unit(0.903, "npc"), just = c("left", "top"),
+            gp = gpar(col = "#475569", fontsize = 8))
+}
 
 fills_18 <- ifelse(!is.na(tab$mirt_convergiu) & tab$mirt_convergiu == FALSE,
                    "#FEF3C7",
                    ifelse(seq_len(nrow(tab)) %% 2L == 1L, "#FFFFFF", "#F8FAFC"))
 
 tg_18 <- tableGrob(df_tab18, rows = NULL, theme = tema_tabela(tam = 6.5, fills = fills_18, pad_y = 2.4))
-tg_18$widths <- unit(c(0.220, 0.110, 0.032, 0.030, 0.056, 0.064, 0.056,
-                       0.056, 0.056, 0.056, 0.056, 0.056, 0.056, 0.048), "npc")
+tg_18$widths <- unit(larguras, "npc")
 pushViewport(viewport(x = 0.5, y = 0.57, width = 0.90, height = 0.65))
 grid.draw(tg_18)
 popViewport()
@@ -518,7 +582,7 @@ for (idx in indices_pranchas) {
   if (file.exists(arq_fit) && file.exists(arq_sim)) {
     fit  <- readRDS(arq_fit)
     verd <- readRDS(arq_sim)$verdadeiros
-    cfg_cen <- list(modelo = r$modelo, prior_delta = r$prior_delta)
+    cfg_cen <- list(modelo = r$modelo, prior_delta = r$prior_delta, n_tempos = r$T)
     pars    <- parametros_globais(cfg_cen)
     conv    <- resumo_convergencia(fit, cfg_cen)
     esc <- escolher_thetas_diagnostico(fit, verd, k = 3L)
@@ -534,7 +598,7 @@ for (idx in indices_pranchas) {
       ggplot2::ggtitle("Dispersao: theta estimado vs. verdadeiro por tempo")
     p_ef  <- estilizar_plot_pdf(salvar_dispersao_efeitos(fit, verd, cfg_cen, arquivo = NULL), 6.2) +
       ggplot2::theme(strip.text = ggplot2::element_text(size = 5.4)) +
-      ggplot2::ggtitle("Efeitos individuais da IA (phi_ia / delta_hm,ia)")
+      ggplot2::ggtitle(fam$titulo_efeitos)
     p_hs  <- estilizar_plot_pdf(
       salvar_rhat_ess_hist(conv$por_parametro, conv$geral$n_draws_total, arquivo = NULL), 6.4
     ) + ggplot2::ggtitle("Distribuicao de R-hat e ESS bulk")

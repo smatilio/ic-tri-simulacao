@@ -94,6 +94,32 @@ Para conferir que o modelo continua o mesmo, a simulação base foi ajustada de 
 
 O ajuste otimizado também começa as cadeias perto da solução do mirt no tempo 0 (`usar_init_mirt` em `R/config.R`). Como as quatro cadeias partem do mesmo ponto em $\theta_0$, $a$ e $b$, o $\hat{R}$ fica menos exigente; a opção pode ser desligada no `config.R`.
 
+## Modelo 3: efeito da máquina livre em cada tempo
+
+No Modelo 3, pedido na reunião de 03/12/2026, o efeito da máquina deixa de seguir uma curva fixa ($\delta_{hm}\,\phi_i^{t-1}$). Cada pessoa que usa a máquina tem um efeito próprio em cada tempo, positivo ou negativo, o que permite os padrões $+-$, $++$ e $--$ entre os tempos:
+
+```math
+\theta_{it} = \theta_{i0} + I_i\,\delta^{hm}_{it} + t\,\delta_h, \qquad t \ge 1
+```
+
+O modelo tem duas versões:
+
+| Versão | Arquivo | Prior de $\delta^{hm}_{it}$ |
+|---|---|---|
+| Sem hierarquia | [`stan/m3_normal.stan`](stan/m3_normal.stan) | $N(0, 1)$, independentes |
+| Com hierarquia | [`stan/m3_hierarquico.stan`](stan/m3_hierarquico.stan) | $N(\mu_t, \sigma)$, com $\mu_t \sim N(0, 1)$ e $\sigma \sim$ half-normal(0, 1) |
+
+Na versão com hierarquia, $\mu_t$ é o efeito médio da máquina no tempo $t$, o parâmetro de interesse. Na versão sem hierarquia, para comparar, o Stan calcula a média dos efeitos dos usuários em cada tempo (`media_delta`).
+
+Os dados vêm de `simular_m3()`, em [`R/simuladores.R`](R/simuladores.R), com $\delta^{hm}_{it} \sim N(\mu_t;\ 0{,}5)$ e $\mu_t$ = 0,5; 0,25; 0,15. Essas médias repetem a trajetória média do Modelo 1 com $\phi_i \sim$ Beta(2, 2). Entre os tempos 1 e 2, cerca de 58% dos usuários ficam com o padrão $++$, 26% com $+-$, 11% com $-+$ e 5% com $--$. Com a mesma `seed`, $\theta_{i0}$ e o grupo que usa a máquina são os mesmos dos Modelos 1 e 2.
+
+Para rodar a grade da reunião (50 pessoas × 5, 10 ou 15 itens × 3 ou 4 tempos, nas duas versões, 12 ajustes no total):
+
+```r
+Sys.setenv(GRADE = "m3_normal,m3_hierarquica")
+source("scripts/06_rodar_grade.R")  # gera output/resumo_grade_m3.csv e output/relatorio_simulacoes_m3.pdf
+```
+
 ## Autor
 
 Atilio Souza Mantovani

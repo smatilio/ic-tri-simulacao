@@ -44,7 +44,8 @@ if (isTRUE(config$stan$usar_init_mirt)) {
     prior_delta = config$prior_delta,
     n_ind       = dados$N,
     n_ia        = dados$N_ia,
-    theta0_mirt = theta0_mirt
+    theta0_mirt = theta0_mirt,
+    n_tempos    = dados$T
   )
 }
 
@@ -89,50 +90,30 @@ res_glob$coberto_90 <- ifelse(
 print(res_glob[, c("variable", "verdadeiro", "mean", "sd", "q5", "q95", "rhat", "ess_bulk", "coberto_90")])
 write.csv2(res_glob, file.path(pasta, "recuperacao_globais.csv"), row.names = FALSE)
 
-# 3. Recuperacao de theta (por tempo), phi_ia e d_hm_ia (no m2)
+# 3. Recuperacao de theta (por tempo), phi_ia (m1 e m2) e d_hm_ia (m2; por tempo no m3)
 res_theta <- extrair_resumo_theta(fit, verd)
-linhas_rec <- lapply(sort(unique(res_theta$tempo)), function(tp) {
-  sub <- res_theta[res_theta$tempo == tp, ]
-  m   <- avaliar_recuperacao(sub$verdadeiro, sub$mean)
-  data.frame(
-    parametro  = sprintf("theta_t%d", tp),
-    correlacao = m[["correlacao"]],
-    vies       = m[["vies"]],
-    RMSE       = m[["RMSE"]],
-    cobertura  = cobertura(sub$verdadeiro, sub),
-    rhat_max   = max(sub$rhat, na.rm = TRUE),
-    ess_min    = min(sub$ess_bulk, na.rm = TRUE)
-  )
+linhas_rec <- lapply(split(res_theta, res_theta$tempo), function(sub) {
+  linha_recuperacao(sprintf("theta_t%d", sub$tempo[1]), sub$verdadeiro, sub)
 })
 
-idx_ia  <- verd$idx_ia
-res_phi <- as.data.frame(fit$summary("phi_ia"))
-m_phi   <- avaliar_recuperacao(verd$phi[idx_ia], res_phi$mean)
-linhas_rec[[length(linhas_rec) + 1L]] <- data.frame(
-  parametro  = "phi_ia",
-  correlacao = m_phi[["correlacao"]],
-  vies       = m_phi[["vies"]],
-  RMSE       = m_phi[["RMSE"]],
-  cobertura  = cobertura(verd$phi[idx_ia], res_phi),
-  rhat_max   = max(res_phi$rhat, na.rm = TRUE),
-  ess_min    = min(res_phi$ess_bulk, na.rm = TRUE)
-)
-
+idx_ia <- verd$idx_ia
+if (config$modelo != "m3") {
+  res_phi <- as.data.frame(fit$summary("phi_ia"))
+  linhas_rec <- c(linhas_rec, list(linha_recuperacao("phi_ia", verd$phi[idx_ia], res_phi)))
+}
 if (config$modelo == "m2") {
   res_d <- as.data.frame(fit$summary("d_hm_ia"))
-  m_d   <- avaliar_recuperacao(verd$delta_hm[idx_ia], res_d$mean)
-  linhas_rec[[length(linhas_rec) + 1L]] <- data.frame(
-    parametro  = "d_hm_ia",
-    correlacao = m_d[["correlacao"]],
-    vies       = m_d[["vies"]],
-    RMSE       = m_d[["RMSE"]],
-    cobertura  = cobertura(verd$delta_hm[idx_ia], res_d),
-    rhat_max   = max(res_d$rhat, na.rm = TRUE),
-    ess_min    = min(res_d$ess_bulk, na.rm = TRUE)
-  )
+  linhas_rec <- c(linhas_rec, list(linha_recuperacao("d_hm_ia", verd$delta_hm[idx_ia], res_d)))
+}
+if (config$modelo == "m3") {
+  res_d <- resumo_efeitos_m3(fit, verd)
+  linhas_rec <- c(linhas_rec, lapply(split(res_d, res_d$tempo), function(sub) {
+    linha_recuperacao(sprintf("d_hm_ia_t%d", sub$tempo[1]), sub$verdadeiro, sub)
+  }))
 }
 
 resultado_stan <- do.call(rbind, linhas_rec)
+rownames(resultado_stan) <- NULL
 print(resultado_stan, digits = 3, row.names = FALSE)
 saveRDS(resultado_stan, file.path(pasta, "resultado_stan.rds"))
 write.csv2(resultado_stan, file.path(pasta, "resultado_stan.csv"), row.names = FALSE)

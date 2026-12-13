@@ -1,4 +1,4 @@
-# Etapa 1: gera os dados simulados conforme R/config.R (m1 ou m2)
+# Etapa 1: gera os dados simulados conforme R/config.R (m1, m2 ou m3)
 source("R/config.R")
 source("R/funcoes.R")
 source("R/simuladores.R")
