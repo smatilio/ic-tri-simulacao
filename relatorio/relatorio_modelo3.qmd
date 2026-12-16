@@ -5,7 +5,6 @@ author: "Atilio Souza Mantovani"
 date: "2026-12-16"
 date-format: "D [de] MMMM [de] YYYY"
 lang: pt-BR
-bibliography: referencias.bib
 format:
   typst:
     papersize: a4
@@ -15,7 +14,6 @@ format:
     section-numbering: "1.1"
     include-in-header:
       text: |
-        #set bibliography(title: "Referências")
         #show heading.where(level: 1): set text(size: 13pt)
         #show heading.where(level: 2): set text(size: 11pt)
         #show heading: set block(above: 1.5em, below: 0.8em)
@@ -59,7 +57,7 @@ Foram simuladas 50 pessoas, com 5, 10 ou 15 itens ($J$) e 3 ou 4 tempos ($T$, co
 
 As médias $\mu_t$ repetem a trajetória média do Modelo 1. Com elas, cerca de 26% dos usuários têm efeito positivo em $t = 1$ e negativo em $t = 2$, padrão que os Modelos 1 e 2 não representam.
 
-Os parâmetros dos itens foram estimados no tempo 0 com o pacote mirt [@chalmers2012] e entraram fixos no Stan [@carpenter2017], com 4 cadeias de 1.000 iterações após o aquecimento.
+Os parâmetros dos itens foram estimados no tempo 0 com o pacote mirt e entraram fixos no Stan, com 4 cadeias de 1.000 iterações após o aquecimento.
 
 # Resultados
 
