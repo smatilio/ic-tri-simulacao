@@ -1,0 +1,108 @@
+---
+title: "Modelo 3: efeito da IA livre no tempo"
+subtitle: "Relatório parcial de Iniciação Científica"
+author: "Atilio Souza Mantovani"
+date: "2026-12-16"
+date-format: "D [de] MMMM [de] YYYY"
+lang: pt-BR
+bibliography: referencias.bib
+format:
+  typst:
+    papersize: a4
+    margin: {x: 2.8cm, y: 2.6cm}
+    mainfont: "New Computer Modern"
+    fontsize: 11pt
+    section-numbering: "1.1"
+    include-in-header:
+      text: |
+        #set bibliography(title: "Referências")
+        #show heading.where(level: 1): set text(size: 13pt)
+        #show heading.where(level: 2): set text(size: 11pt)
+        #show heading: set block(above: 1.5em, below: 0.8em)
+---
+
+# Objetivo
+
+O projeto estuda como o uso de IA altera a habilidade de uma pessoa ao longo do tempo, com a habilidade medida pela Teoria de Resposta ao Item. Nos Modelos 1 e 2, o efeito da IA aparece no primeiro tempo e depois diminui, sempre com o mesmo sinal. O Modelo 3 retira essa restrição: o efeito pode crescer, cair ou trocar de sinal. Este relatório verifica, com dados simulados, se o modelo consegue recuperar esses efeitos.
+
+# Modelo
+
+A resposta da pessoa $i$ ao item $j$ no tempo $t$ segue o modelo logístico de dois parâmetros, com discriminação $a_j$ e dificuldade $b_j$:
+
+$$
+P(X_{ijt} = 1) = \text{logit}^{-1}\left[a_j(\theta_{it} - b_j)\right]
+$$
+
+A habilidade parte de $\theta_{i0}$ e, para $t \ge 1$, muda por dois motivos:
+
+$$
+\theta_{it} = \theta_{i0} + I_i\,\delta_{it} + t\,\delta_h
+$$
+
+em que $I_i$ indica se a pessoa usa IA, $\delta_{it}$ é o efeito da IA na pessoa $i$ no tempo $t$ e $\delta_h$ é o ganho por tempo comum a todos. Foram ajustadas duas versões, que diferem na priori de $\delta_{it}$:
+
+- **Sem hierarquia:** $\delta_{it} \sim N(0, 1)$, independentes.
+- **Com hierarquia:** $\delta_{it} \sim N(\mu_t, \sigma)$, com $\mu_t \sim N(0, 1)$ e $\sigma \sim N^{+}(0, 1)$. Aqui, $\mu_t$ é o efeito médio da IA no tempo $t$.
+
+# Simulação
+
+Foram simuladas 50 pessoas, com 5, 10 ou 15 itens ($J$) e 3 ou 4 tempos ($T$, contando $t = 0$). São 6 conjuntos de dados e, com as duas versões, 12 ajustes. Os valores usados foram:
+
+| Quantidade | Valor na simulação |
+|:---|:---|
+| Habilidade inicial | $\theta_{i0} \sim N(0, 1)$ |
+| Uso de IA | probabilidade 0,9 (48 das 50 pessoas) |
+| Efeito da IA | $\delta_{it}$ normal com média $\mu_t$ = 0,50; 0,25; 0,15 e desvio padrão $\sigma$ = 0,5 |
+| Ganho comum | $\delta_h$ = 0,1 por tempo |
+
+: Valores verdadeiros da simulação. {#tbl-valores tbl-colwidths="[35,65]"}
+
+As médias $\mu_t$ repetem a trajetória média do Modelo 1. Com elas, cerca de 26% dos usuários têm efeito positivo em $t = 1$ e negativo em $t = 2$, padrão que os Modelos 1 e 2 não representam.
+
+Os parâmetros dos itens foram estimados no tempo 0 com o pacote mirt [@chalmers2012] e entraram fixos no Stan [@carpenter2017], com 4 cadeias de 1.000 iterações após o aquecimento.
+
+# Resultados
+
+As cadeias convergiram nos 12 ajustes: nenhuma divergência, $\hat{R}$ máximo de 1,008 e tamanho efetivo mínimo de 434.
+
+## Efeito médio da IA
+
+A @fig-medio compara o efeito médio estimado com o verdadeiro, calculado entre os 48 usuários de IA.
+
+![Efeito médio da IA em cada tempo: média a posteriori e intervalo de 90%. A linha tracejada é o valor verdadeiro.](efeito_medio.png){#fig-medio width=100%}
+
+Com hierarquia, o intervalo contém o valor verdadeiro em 13 de 15 casos; sem hierarquia, em 5 de 15. Isso não quer dizer que a versão hierárquica seja mais precisa. Seus intervalos são cerca de três vezes mais largos (1,10 contra 0,37, em média), e o erro médio da estimativa é um pouco maior (0,29 contra 0,23). A diferença é que ela representa melhor a incerteza.
+
+A versão sem hierarquia erra por excesso de confiança. Supor 48 efeitos independentes $N(0, 1)$ equivale a supor que a média deles tem desvio padrão de apenas 0,14 em torno de zero, o que puxa o efeito médio para zero.
+
+Já o desvio padrão $\sigma$ foi superestimado nos três cenários com $T = 4$, em que o intervalo não contém o valor verdadeiro.
+
+## Efeitos individuais
+
+A @tbl-individuais compara cada $\delta_{it}$ estimado com o verdadeiro, pela correlação e pela raiz do erro quadrático médio (REQM).
+
+| $J$ | $T$ | mirt convergiu | Correlação (sem) | Correlação (com) | REQM (sem) | REQM (com) |
+|:-:|:-:|:-:|:-:|:-:|:-:|:-:|
+| 5 | 3 | sim | 0,23 | 0,23 | 0,75 | 0,60 |
+| 10 | 3 | sim | 0,45 | 0,46 | 0,65 | 0,60 |
+| 15 | 3 | sim | 0,49 | 0,51 | 0,61 | 0,46 |
+| 5 | 4 | não | 0,21 | 0,23 | 0,82 | 0,94 |
+| 10 | 4 | sim | 0,46 | 0,46 | 0,65 | 0,54 |
+| 15 | 4 | não | 0,33 | 0,33 | 0,75 | 0,99 |
+
+: Recuperação dos efeitos individuais, sem e com hierarquia (média dos tempos). {#tbl-individuais tbl-colwidths="[7,7,22,17,17,15,15]"}
+
+Com 5 itens, os efeitos individuais quase não são recuperados. Com 10 ou 15, a correlação chega a cerca de 0,5 quando o mirt converge. A hierarquia reduziu o erro nos quatro cenários em que o mirt convergiu e aumentou nos dois em que ele não convergiu.
+
+# Limitações
+
+- **Poucas pessoas sem IA.** São só 2 em 50, e é a comparação com elas que separa $\delta_{it}$ de $\delta_h$. Por isso os intervalos da versão hierárquica são largos.
+- **Itens mal estimados.** Com 50 pessoas, as estimativas de $a_j$ e $b_j$ são instáveis, e o Stan as trata como se fossem exatas.
+- **Uma simulação por cenário.** Todos usam a mesma semente e as mesmas pessoas. As contagens de cobertura descrevem estes dados e não estimam a cobertura real do método.
+
+# Próximos passos
+
+1. Aumentar o grupo sem IA e o número de pessoas.
+2. Repetir cada cenário com várias sementes.
+3. Definir com o orientador os valores de $\mu_t$, se $\sigma$ deve variar com o tempo e se os efeitos de uma mesma pessoa devem ser correlacionados.
+4. Iniciar o Modelo 4, em que o efeito da IA depende da habilidade inicial.
