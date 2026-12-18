@@ -1,17 +1,20 @@
-# Executa em lote a grade solicitada na reuniao (03/12/2026) para os Modelos 1 e 2:
+# Executa em lote a grade solicitada na reuniao (03/12/2026):
 #   - 50 respondentes
 #   - 5, 10 e 15 itens
 #   - 3 e 4 tempos
-#   - Modelos: m1 (global positivo), m2 normal (sem hierarquia), m2 hierarquica
+#   - Modelos (padrao): m1 (global positivo), m2 normal (sem hierarquia), m2 hierarquica
 #
 # Gera uma tabela consolidada em output/resumo_grade_m1_m2.csv para levar a reuniao.
 # Uso no RStudio: source("scripts/06_rodar_grade.R")
 # Uso no terminal: Rscript scripts/06_rodar_grade.R
+#
+# Para a grade do Modelo 3 (gera output/resumo_grade_m3.csv e o PDF *_m3.pdf):
+#   Sys.setenv(GRADE = "m3_normal,m3_hierarquica"); source("scripts/06_rodar_grade.R")
 
 source("R/funcoes.R")
 
 grade <- expand.grid(
-  espec    = c("m1", "m2_normal", "m2_hierarquica"),
+  espec    = especs_grade(),
   n_itens  = c(5L, 10L, 15L),
   n_tempos = c(3L, 4L),
   stringsAsFactors = FALSE
@@ -29,8 +32,8 @@ resumos <- list()
 
 for (k in seq_len(nrow(grade))) {
   row <- grade[k, ]
-  modelo      <- if (row$espec == "m1") "m1" else "m2"
-  prior_delta <- if (row$espec == "m1") "global" else sub("^m2_", "", row$espec)
+  modelo      <- sub("_.*$", "", row$espec)             # "m2_normal" -> "m2"
+  prior_delta <- if (modelo == "m1") "global" else sub("^m[0-9]+_", "", row$espec)
 
   Sys.setenv(
     MODELO       = modelo,
@@ -69,8 +72,10 @@ for (k in seq_len(nrow(grade))) {
     cor_t1   <- rec$correlacao[rec$parametro == "theta_t1"]
     cor_t2   <- rec$correlacao[rec$parametro == "theta_t2"]
     cor_t3   <- if (any(rec$parametro == "theta_t3")) rec$correlacao[rec$parametro == "theta_t3"] else NA_real_
-    cor_phi  <- rec$correlacao[rec$parametro == "phi_ia"]
-    cor_dhm  <- if (any(rec$parametro == "d_hm_ia")) rec$correlacao[rec$parametro == "d_hm_ia"] else NA_real_
+    cor_phi  <- if (any(rec$parametro == "phi_ia")) rec$correlacao[rec$parametro == "phi_ia"] else NA_real_
+    # No m3 ha uma linha por tempo (d_hm_ia_t1, d_hm_ia_t2, ...): usa a media das correlacoes
+    linhas_d <- grepl("^d_hm_ia", rec$parametro)
+    cor_dhm  <- if (any(linhas_d)) mean(rec$correlacao[linhas_d]) else NA_real_
 
     resumos[[k]] <- data.frame(
       cenario          = basename(pasta),
@@ -120,10 +125,11 @@ for (k in seq_len(nrow(grade))) {
   }
 }
 
-tab_final <- do.call(rbind, resumos)
+tab_final  <- do.call(rbind, resumos)
+arq_resumo <- sprintf("output/resumo_grade_%s.csv", sufixo_grade())
 dir.create("output", showWarnings = FALSE)
-write.csv2(tab_final, "output/resumo_grade_m1_m2.csv", row.names = FALSE, na = "")
-message("\nResumo consolidado salvo em output/resumo_grade_m1_m2.csv:")
+write.csv2(tab_final, arq_resumo, row.names = FALSE, na = "")
+message("\nResumo consolidado salvo em ", arq_resumo, ":")
 print(tab_final[, c("cenario", "rhat_max", "ess_bulk_min", "divergencias", "cor_theta_t0", "cor_theta_t1", "cor_phi_ia", "status")])
 
 # Gera automaticamente o relatorio consolidado 100% PDF de todos os cenarios

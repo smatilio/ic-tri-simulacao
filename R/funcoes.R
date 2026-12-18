@@ -21,15 +21,24 @@ compilar_modelo_stan <- function(arquivo) {
 
 # Chutes iniciais compativeis com cada modelo (a e b agora entram fixos).
 # Adiciona pequena perturbacao por cadeia para nao mascarar o R-hat.
-inits_para_modelo <- function(modelo, prior_delta, n_ind, n_ia, theta0_mirt = NULL) {
+# n_tempos so e usado no m3, que tem um efeito por tempo.
+inits_para_modelo <- function(modelo, prior_delta, n_ind, n_ia, theta0_mirt = NULL,
+                              n_tempos = 3L) {
   base_theta0 <- if (!is.null(theta0_mirt)) as.numeric(theta0_mirt) else rep(0, n_ind)
+  n_passos    <- n_tempos - 1L
   function(chain_id) {
     ini <- list(
       theta0 = base_theta0 + rnorm(n_ind, 0, 0.25),
-      d_h    = rnorm(1, 0.1, 0.1),
-      phi_ia = runif(n_ia, 0.25, 0.75)
+      d_h    = rnorm(1, 0.1, 0.1)
     )
-    if (modelo == "m1") {
+    if (modelo != "m3") ini$phi_ia <- runif(n_ia, 0.25, 0.75)
+    if (modelo == "m3" && prior_delta == "normal") {
+      ini$d_hm_ia <- matrix(rnorm(n_ia * n_passos, 0.2, 0.3), n_ia, n_passos)
+    } else if (modelo == "m3" && prior_delta == "hierarquica") {
+      ini$mu_delta    <- as.array(rnorm(n_passos, 0.3, 0.2))
+      ini$sigma_delta <- runif(1, 0.2, 0.8)
+      ini$z_delta     <- matrix(rnorm(n_ia * n_passos, 0, 0.3), n_ia, n_passos)
+    } else if (modelo == "m1") {
       ini$d_hm <- runif(1, 0.2, 0.8)
     } else if (modelo == "m2" && prior_delta == "normal") {
       ini$d_hm_ia <- rnorm(n_ia, 0.2, 0.3)
@@ -101,6 +110,17 @@ nome_simulacao <- function(config) {
 
 pasta_simulacao <- function(config) file.path("output", nome_simulacao(config))
 
+# Especificacoes da grade (06 e 07). Padrao: Modelos 1 e 2. Para o Modelo 3:
+#   Sys.setenv(GRADE = "m3_normal,m3_hierarquica")
+especs_grade <- function() {
+  trimws(strsplit(Sys.getenv("GRADE", "m1,m2_normal,m2_hierarquica"), ",")[[1]])
+}
+
+# Sufixo dos arquivos consolidados da grade: "m1_m2", "m3", ...
+sufixo_grade <- function(especs = especs_grade()) {
+  paste(unique(sub("_.*$", "", especs)), collapse = "_")
+}
+
 # Salva os valores usados, a data e o commit do codigo
 salvar_info <- function(config, pasta) {
   git <- function(...) tryCatch(system2("git", c(...), stdout = TRUE, stderr = FALSE),
@@ -147,9 +167,42 @@ extrair_resumo_theta <- function(fit, verd) {
   res[order(res$t, res$i), ]
 }
 
-# Parametros globais de cada modelo (para tabelas e traceplots)
+# Resumo de d_hm_ia[k, t] do m3, alinhado com o efeito verdadeiro de cada usuario
+resumo_efeitos_m3 <- function(fit, verd) {
+  res <- as.data.frame(fit$summary("d_hm_ia"))
+  ind <- do.call(rbind, regmatches(res$variable, regexec("\\[([0-9]+),([0-9]+)\\]", res$variable)))
+  res$k     <- as.integer(ind[, 2])
+  res$tempo <- as.integer(ind[, 3])
+  res$verdadeiro <- verd$delta_hm[cbind(verd$idx_ia[res$k], res$tempo)]
+  res
+}
+
+# Uma linha da tabela de recuperacao (resultado_stan.csv)
+linha_recuperacao <- function(parametro, verdadeiro, res) {
+  m <- avaliar_recuperacao(verdadeiro, res$mean)
+  data.frame(
+    parametro  = parametro,
+    correlacao = m[["correlacao"]],
+    vies       = m[["vies"]],
+    RMSE       = m[["RMSE"]],
+    cobertura  = cobertura(verdadeiro, res),
+    rhat_max   = max(res$rhat, na.rm = TRUE),
+    ess_min    = min(res$ess_bulk, na.rm = TRUE)
+  )
+}
+
+# Parametros globais de cada modelo (para tabelas e traceplots).
+# No m3 ha um valor por tempo: mu_delta[t] no hierarquico e, no sem hierarquia,
+# a media dos efeitos dos usuarios (media_delta[t], calculada no Stan).
 parametros_globais <- function(config) {
-  if (config$modelo == "m1") {
+  if (config$modelo == "m3") {
+    k <- seq_len(config$n_tempos - 1L)
+    if (config$prior_delta == "hierarquica") {
+      c(sprintf("mu_delta[%d]", k), "sigma_delta", "d_h")
+    } else {
+      c(sprintf("media_delta[%d]", k), "d_h")
+    }
+  } else if (config$modelo == "m1") {
     c("d_hm", "d_h")
   } else if (config$modelo == "m2" && config$prior_delta == "hierarquica") {
     c("mu_delta", "sigma_delta", "d_h")
@@ -158,24 +211,45 @@ parametros_globais <- function(config) {
   }
 }
 
+# Separa "mu_delta[2]" em nome ("mu_delta") e indice (2; NA se nao tiver indice)
+nome_e_indice <- function(pars) {
+  list(nome   = sub("\\[.*$", "", pars),
+       indice = suppressWarnings(as.integer(sub("^.*\\[([0-9]+)\\]$", "\\1", pars))))
+}
+
+# Rotulos em plotmath (label_parsed) para os graficos
 rotulos_globais <- function(pars) {
   mapa <- c(
     d_hm        = "delta[hm]",
     d_h         = "delta[h]",
     mu_delta    = "mu[delta]",
-    sigma_delta = "sigma[delta]"
+    sigma_delta = "sigma[delta]",
+    media_delta = "bar(delta)"
   )
-  unname(ifelse(pars %in% names(mapa), mapa[pars], pars))
+  p   <- nome_e_indice(pars)
+  rot <- ifelse(p$nome %in% names(mapa), mapa[p$nome], pars)
+  com_tempo <- !is.na(p$indice) & p$nome == "mu_delta"
+  rot[com_tempo] <- sprintf("mu[delta*','*%d]", p$indice[com_tempo])
+  com_tempo <- !is.na(p$indice) & p$nome == "media_delta"
+  rot[com_tempo] <- sprintf("bar(delta)[%d]", p$indice[com_tempo])
+  unname(rot)
 }
 
+# Valor verdadeiro de cada parametro global (NA quando nao existe na simulacao)
 verdadeiros_globais <- function(verd, pars) {
-  mapa <- c(
-    d_hm        = if (length(verd$delta_hm) == 1L) verd$delta_hm else NA_real_,
-    d_h         = verd$delta_h,
-    mu_delta    = verd$mu_delta,
-    sigma_delta = verd$sigma_delta
-  )
-  unname(mapa[pars])
+  p <- nome_e_indice(pars)
+  unname(mapply(function(nome, k) {
+    v <- switch(nome,
+      d_hm        = if (length(verd$delta_hm) == 1L) verd$delta_hm else NA_real_,
+      d_h         = verd$delta_h,
+      mu_delta    = verd$mu_delta,
+      sigma_delta = verd$sigma_delta,
+      media_delta = colMeans(as.matrix(verd$delta_hm)[verd$idx_ia, , drop = FALSE]),
+      NA_real_
+    )
+    if (is.null(v)) return(NA_real_)
+    if (is.na(k)) v[1] else v[k]
+  }, p$nome, p$indice))
 }
 
 
@@ -211,8 +285,8 @@ acf_por_cadeia <- function(fit, pars, lag_max = 30) {
 resumo_convergencia <- function(fit, config) {
   vars <- unique(c(
     parametros_globais(config),
-    "phi_ia",
-    if (config$modelo == "m2") "d_hm_ia" else NULL,
+    if (config$modelo != "m3") "phi_ia",
+    if (config$modelo %in% c("m2", "m3")) "d_hm_ia",
     "theta"
   ))
   res <- as.data.frame(fit$summary(vars))
@@ -296,29 +370,33 @@ salvar_dispersao_thetas <- function(fit, verd, arquivo) {
   p
 }
 
-# Scatterplot dos efeitos individuais (phi_ia e, no m2, d_hm_ia)
+# Scatterplot dos efeitos individuais (phi_ia; d_hm_ia no m2; d_hm_ia por tempo no m3)
 salvar_dispersao_efeitos <- function(fit, verd, config, arquivo) {
   idx <- verd$idx_ia
-  dfs <- list()
-
-  res_phi <- as.data.frame(fit$summary("phi_ia"))
-  m_phi   <- avaliar_recuperacao(verd$phi[idx], res_phi$mean)
-  dfs[[1]] <- data.frame(
-    painel     = sprintf("phi (IA) | r = %s | RMSE = %s",
-                         virgula(m_phi[["correlacao"]], 3), virgula(m_phi[["RMSE"]], 3)),
-    verdadeiro = verd$phi[idx],
-    estimado   = res_phi$mean
-  )
-
-  if (config$modelo == "m2") {
-    res_d <- as.data.frame(fit$summary("d_hm_ia"))
-    m_d   <- avaliar_recuperacao(verd$delta_hm[idx], res_d$mean)
-    dfs[[2]] <- data.frame(
-      painel     = sprintf("delta_hm (IA) | r = %s | RMSE = %s",
-                           virgula(m_d[["correlacao"]], 3), virgula(m_d[["RMSE"]], 3)),
-      verdadeiro = verd$delta_hm[idx],
-      estimado   = res_d$mean
+  # No m3 ha ate 3 paineis lado a lado: o titulo quebra em 2 linhas para caber
+  sep <- if (config$modelo == "m3") "\n" else " | "
+  painel <- function(nome, verdadeiro, estimado) {
+    m <- avaliar_recuperacao(verdadeiro, estimado)
+    data.frame(
+      painel     = sprintf("%s%sr = %s | RMSE = %s", nome, sep,
+                           virgula(m[["correlacao"]], 3), virgula(m[["RMSE"]], 3)),
+      verdadeiro = verdadeiro,
+      estimado   = estimado
     )
+  }
+
+  dfs <- list()
+  if (config$modelo != "m3") {
+    dfs[[1]] <- painel("phi (IA)", verd$phi[idx], fit$summary("phi_ia")$mean)
+  }
+  if (config$modelo == "m2") {
+    dfs[[2]] <- painel("delta_hm (IA)", verd$delta_hm[idx], fit$summary("d_hm_ia")$mean)
+  }
+  if (config$modelo == "m3") {
+    res <- resumo_efeitos_m3(fit, verd)
+    dfs <- lapply(split(res, res$tempo), function(s) {
+      painel(sprintf("delta_hm t=%d (IA)", s$tempo[1]), s$verdadeiro, s$mean)
+    })
   }
 
   df <- do.call(rbind, dfs)

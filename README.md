@@ -37,7 +37,7 @@ A tabela abaixo traz os valores usados para gerar os dados e as priors do modelo
 
 ## Como reproduzir
 
-As funções e os parâmetros da simulação ficam em `R/`, o modelo em `stan/` e a execução está dividida em três scripts numerados em `scripts/`. O projeto usa R 4.5 e CmdStan 2.40 (no Windows, também é preciso o [Rtools](https://cran.r-project.org/bin/windows/Rtools/) para compilar o modelo). Ao abrir `ic-tri-simulacao.Rproj` no RStudio, o [renv](https://rstudio.github.io/renv/) é ativado sozinho e usa as versões de pacotes registradas no `renv.lock`; no Windows, o `.Rprofile` guarda essa biblioteca em `%LOCALAPPDATA%\R\renv\library`, fora da pasta do projeto. Com o projeto aberto, basta rodar:
+As funções e os parâmetros da simulação ficam em `R/`, o modelo em `stan/` e a execução está dividida em três scripts numerados em `scripts/`. O projeto usa R 4.6 e CmdStan 2.40 (no Windows, também é preciso o [Rtools](https://cran.r-project.org/bin/windows/Rtools/) para compilar o modelo). Ao abrir `ic-tri-simulacao.Rproj` no RStudio, o [renv](https://rstudio.github.io/renv/) é ativado sozinho e usa as versões de pacotes registradas no `renv.lock`; no Windows, o `.Rprofile` guarda essa biblioteca em `%LOCALAPPDATA%\R\renv\library`, fora da pasta do projeto. Com o projeto aberto, basta rodar:
 
 ```r
 renv::restore()                          # instala os pacotes do renv.lock (só na primeira vez)
@@ -93,6 +93,53 @@ Usar duas threads por cadeia não deixou o ajuste mais rápido nesses cenários.
 Para conferir que o modelo continua o mesmo, a simulação base foi ajustada de novo com a versão otimizada, em `output/base_otimizado/`. As métricas de recuperação mudaram no máximo 0,001, o $\delta_{hm}$ ficou em 0,489 (de 0,417 a 0,560) e o $\delta_h$ em 0,102 (de 0,082 a 0,121). Nos 2.062 parâmetros, as diferenças entre as médias a posteriori dos dois ajustes ficaram dentro do esperado pelo erro de Monte Carlo.
 
 O ajuste otimizado também começa as cadeias perto da solução do mirt no tempo 0 (`usar_init_mirt` em `R/config.R`). Como as quatro cadeias partem do mesmo ponto em $\theta_0$, $a$ e $b$, o $\hat{R}$ fica menos exigente; a opção pode ser desligada no `config.R`.
+
+## Modelo 3: efeito da máquina livre em cada tempo
+
+Nos Modelos 1 e 2, o efeito da máquina diminui ao longo do tempo conforme $`\phi_i`$ e mantém sempre o mesmo sinal. No Modelo 3 não há $`\phi_i`$: cada pessoa que usa a máquina tem um efeito próprio em cada tempo, que pode ser positivo ou negativo.
+
+```math
+\theta_{it} = \theta_{i0} + I_i\,\delta^{hm}_{it} + t\,\delta_h, \qquad t \ge 1
+```
+
+### Versões
+
+| Versão | Prior do efeito $`\delta^{hm}_{it}`$ | Arquivo |
+|---|---|---|
+| Sem hierarquia | $`N(0, 1)`$, independentes | [`m3_normal.stan`](stan/m3_normal.stan) |
+| Com hierarquia | $`N(\mu_t, \sigma)`$ | [`m3_hierarquico.stan`](stan/m3_hierarquico.stan) |
+
+Na versão com hierarquia, $`\mu_t`$ é o efeito médio da máquina no tempo $`t`$, com prior $`N(0, 1)`$, e $`\sigma`$ mede o quanto o efeito varia entre as pessoas, com prior half-normal(0, 1).
+
+### Simulação
+
+Os dados são gerados por `simular_m3()`, em [`R/simuladores.R`](R/simuladores.R), com estes valores:
+
+| Símbolo | Significado | Valor |
+|---|---|---|
+| $`\mu_t`$ | efeito médio da máquina nos tempos 1, 2 e 3 | 0,5; 0,25; 0,15 |
+| $`\sigma`$ | variação do efeito entre as pessoas | 0,5 |
+| $`\delta_h`$ | efeito humano, por tempo | 0,1 |
+
+As médias repetem a trajetória média do Modelo 1. Com elas, o esperado é que o sinal do efeito se divida assim entre os usuários da máquina:
+
+| Tempo 1 | Tempo 2 | Usuários |
+|:---:|:---:|---:|
+| positivo | positivo | 58% |
+| positivo | negativo | 26% |
+| negativo | positivo | 11% |
+| negativo | negativo | 5% |
+
+### Como rodar
+
+A grade tem 12 ajustes: 50 pessoas, com 5, 10 ou 15 itens e 3 ou 4 tempos, nas duas versões.
+
+```r
+Sys.setenv(GRADE = "m3_normal,m3_hierarquica")
+source("scripts/06_rodar_grade.R")
+```
+
+Os resultados vão para `output/`, com uma pasta por ajuste. A análise está no [relatório do Modelo 3](relatorio/relatorio_modelo3.pdf).
 
 ## Autor
 
