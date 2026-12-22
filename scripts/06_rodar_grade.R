@@ -11,6 +11,9 @@
 # Para a grade do Modelo 3 (gera output/resumo_grade_m3.csv e o PDF *_m3.pdf):
 #   Sys.setenv(GRADE = "m3_normal,m3_hierarquica,m3_sigma_t"); source("scripts/06_rodar_grade.R")
 #
+# Para os dados do Modelo 4, ajustados pelos Modelos 1, 2 e 3 (gera output/resumo_grade_m4.csv):
+#   Sys.setenv(DADOS = "m4"); source("scripts/06_rodar_grade.R")
+#
 # Para aproveitar os cenarios que ja estao prontos em output/ e rodar so os que faltam:
 #   Sys.setenv(REAPROVEITAR = "1")
 

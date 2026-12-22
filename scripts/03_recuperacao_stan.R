@@ -96,12 +96,14 @@ linhas_rec <- lapply(split(res_theta, res_theta$tempo), function(sub) {
   linha_recuperacao(sprintf("theta_t%d", sub$tempo[1]), sub$verdadeiro, sub)
 })
 
-idx_ia <- verd$idx_ia
-if (config$modelo != "m3") {
+# Nos dados do m4, o phi do m1 e do m2 nao tem valor verdadeiro: so theta e avaliado
+idx_ia    <- verd$idx_ia
+so_thetas <- config$dados == "m4" && config$modelo != "m3"
+if (config$modelo != "m3" && !so_thetas) {
   res_phi <- as.data.frame(fit$summary("phi_ia"))
   linhas_rec <- c(linhas_rec, list(linha_recuperacao("phi_ia", verd$phi[idx_ia], res_phi)))
 }
-if (config$modelo == "m2") {
+if (config$modelo == "m2" && !so_thetas) {
   res_d <- as.data.frame(fit$summary("d_hm_ia"))
   linhas_rec <- c(linhas_rec, list(linha_recuperacao("d_hm_ia", verd$delta_hm[idx_ia], res_d)))
 }
@@ -120,4 +122,4 @@ write.csv2(resultado_stan, file.path(pasta, "resultado_stan.csv"), row.names = F
 
 # 4. Graficos de dispersao (theta estimado x real, e efeitos individuais)
 salvar_dispersao_thetas(fit, verd, file.path(pasta, "dispersao_thetas.png"))
-salvar_dispersao_efeitos(fit, verd, config, file.path(pasta, "dispersao_efeitos.png"))
+if (!so_thetas) salvar_dispersao_efeitos(fit, verd, config, file.path(pasta, "dispersao_efeitos.png"))

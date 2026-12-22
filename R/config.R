@@ -6,12 +6,15 @@
 #   - prior_delta: "normal" (N(0,1), sem hierarquia), "hierarquica" (N(mu, sigma))
 #                  ou "sigma_t" (so no m3: N(mu_t, sigma_t), um sigma por tempo)
 #                  [ignorado em m1, onde delta_hm e escalar positivo]
+#   - dados:       modelo que gera os dados. Por padrao, o mesmo que vai ser ajustado.
+#                  Com "m4", o efeito da IA depende do grupo de theta_0. O m4 so gera
+#                  dados (nao tem .stan proprio): quem ajusta e o m1, o m2 ou o m3
 #   - n_ind:       50 (padrao da reuniao)
 #   - n_itens:     5, 10 ou 15
 #   - n_tempos:    3 (t = 0, 1, 2) ou 4 (t = 0, 1, 2, 3)
 #
 # Tambem e possivel sobrescrever via variaveis de ambiente (usado no 06_rodar_grade.R):
-#   MODELO, PRIOR_DELTA, N_IND, N_ITENS, N_TEMPOS, SEED, ITER_WARMUP, ITER_SAMPLING
+#   MODELO, PRIOR_DELTA, DADOS, N_IND, N_ITENS, N_TEMPOS, SEED, ITER_WARMUP, ITER_SAMPLING
 
 env_chr <- function(nome, padrao) {
   v <- Sys.getenv(nome, unset = "")
@@ -36,6 +39,7 @@ config <- list(
   seed        = env_int("SEED", 15L),
   modelo      = modelo,
   prior_delta = prior_delta,
+  dados       = env_chr("DADOS", modelo),
 
   # Grade da reuniao: 50 respondentes x (5, 10, 15 itens) x (3 ou 4 tempos)
   n_ind    = env_int("N_IND", 50L),
@@ -48,6 +52,12 @@ config <- list(
   mu_delta    = 0.5, # usado em m2 (media populacional de delta_i^{hm})
   mu_delta_t  = c(0.5, 0.25, 0.15), # usado em m3 (media de delta_{i,t}^{hm} em t = 1, 2, 3)
   sigma_delta = 0.5, # usado em m2 e m3 (desvio padrao populacional do efeito da IA)
+  # Usados em m4: um valor por grupo de theta_0 (abaixo de -1, entre -1 e 1, acima de 1)
+  cortes_theta      = c(-1, 1),
+  mu_delta_grupo    = rbind(c(0.80, 0.40, 0.24), # media do efeito da IA em t = 1, 2, 3
+                            c(0.50, 0.25, 0.15), # grupo do meio = mu_delta_t do m3
+                            c(0.20, 0.10, 0.06)),
+  sigma_delta_grupo = c(0.6, 0.5, 0.4),          # desvio padrao do efeito da IA
   delta_h     = 0.1, # efeito humano comum por passo de tempo (acumulado: t * delta_h)
   phi_alpha   = 2,   # prior e geracao de phi ~ Beta(phi_alpha, phi_beta) em (0, 1)
   phi_beta    = 2,

@@ -1,4 +1,4 @@
-# Etapa 1: gera os dados simulados conforme R/config.R (m1, m2 ou m3)
+# Etapa 1: gera os dados simulados conforme R/config.R (m1, m2, m3 ou m4)
 source("R/config.R")
 source("R/funcoes.R")
 source("R/simuladores.R")
@@ -11,8 +11,8 @@ if (dir.exists(pasta) && !sobrescrever) {
 }
 
 message(sprintf(
-  "Simulando modelo '%s' (prior_delta = '%s'): N = %d, J = %d, T = %d",
-  config$modelo, config$prior_delta, config$n_ind, config$n_itens, config$n_tempos
+  "Simulando dados do '%s' para ajustar o '%s' (prior_delta = '%s'): N = %d, J = %d, T = %d",
+  config$dados, config$modelo, config$prior_delta, config$n_ind, config$n_itens, config$n_tempos
 ))
 
 sim   <- simular_cenario(config)

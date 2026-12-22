@@ -89,8 +89,10 @@ dados_em_tabela <- function(sim) {
 
 # Nome claro e padronizado da pasta em output/
 # Exemplos: m1_N50_J10_T3, m2_normal_N50_J5_T4, m2_hierarquica_N50_J15_T3
+# Quando os dados vem de outro modelo, ele aparece antes: m4_m1_N50_J10_T3
 nome_simulacao <- function(config) {
   partes <- c(
+    if (config$dados != config$modelo) config$dados else NULL,
     config$modelo,
     if (config$modelo != "m1") config$prior_delta else NULL,
     sprintf("N%d", config$n_ind),
@@ -116,12 +118,16 @@ pasta_simulacao <- function(config) file.path("output", nome_simulacao(config))
 
 # Especificacoes da grade (06 e 07). Padrao: Modelos 1 e 2. Para o Modelo 3:
 #   Sys.setenv(GRADE = "m3_normal,m3_hierarquica,m3_sigma_t")
+# Com DADOS = "m4", o padrao passa a ser todas as versoes dos Modelos 1, 2 e 3.
 especs_grade <- function() {
-  trimws(strsplit(Sys.getenv("GRADE", "m1,m2_normal,m2_hierarquica"), ",")[[1]])
+  padrao <- "m1,m2_normal,m2_hierarquica"
+  if (Sys.getenv("DADOS") == "m4") padrao <- paste0(padrao, ",m3_normal,m3_hierarquica,m3_sigma_t")
+  trimws(strsplit(Sys.getenv("GRADE", padrao), ",")[[1]])
 }
 
-# Sufixo dos arquivos consolidados da grade: "m1_m2", "m3", ...
+# Sufixo dos arquivos consolidados da grade: "m1_m2", "m3", ... ("m4" com DADOS = "m4")
 sufixo_grade <- function(especs = especs_grade()) {
+  if (nzchar(Sys.getenv("DADOS"))) return(Sys.getenv("DADOS"))
   paste(unique(sub("_.*$", "", especs)), collapse = "_")
 }
 
@@ -199,6 +205,24 @@ intervalos_m3 <- function(tab) {
     })
     cbind(tab[i, c("prior_delta", "J", "T", "mirt_convergiu")], do.call(rbind, por_t),
           row.names = NULL)
+  }))
+}
+
+# Todos os theta estimados nos dados do m4, com o valor verdadeiro e o grupo de cada
+# pessoa. `tab` e o resumo da grade (output/resumo_grade_m4.csv).
+thetas_m4 <- function(tab) {
+  do.call(rbind, lapply(seq_len(nrow(tab)), function(i) {
+    pasta <- file.path("output", tab$cenario[i])
+    verd  <- readRDS(file.path(pasta, "simulacao.rds"))$verdadeiros
+    res   <- read.csv2(file.path(pasta, "convergencia_parametros.csv"))
+    res   <- res[grepl("^theta\\[", res$variable), ]
+    ind   <- do.call(rbind, regmatches(res$variable, regexec("\\[([0-9]+),([0-9]+)\\]", res$variable)))
+    pessoa <- as.integer(ind[, 2])
+    tempo  <- as.integer(ind[, 3])
+    data.frame(tab[i, c("modelo", "prior_delta", "J", "T", "mirt_convergiu")],
+               pessoa = pessoa, tempo = tempo - 1L, grupo = verd$grupo[pessoa], usa_ia = verd$it[pessoa],
+               verdadeiro = verd$theta[cbind(pessoa, tempo)], res[c("mean", "q5", "q95")],
+               row.names = NULL)
   }))
 }
 
@@ -449,13 +473,15 @@ salvar_dispersao_efeitos <- function(fit, verd, config, arquivo) {
 #   valor = "largura":   quanto mais escuro, mais largo o intervalo
 # O * depois do J marca os cenarios em que o mirt nao convergiu.
 # Com suave = TRUE, as cores sao mais claras e vao do branco ao vermelho (cobertura abaixo
-# de 90%) ou ao azul (largura).
+# de 90%) ou ao azul (largura). `minimo` e onde comeca a escala de cobertura, e `paineis`
+# da o titulo do painel de cada df$prior_delta.
 salvar_mapa_calor_m3 <- function(df, valor = c("cobertura", "largura"), arquivo, familia = "sans",
-                                 suave = FALSE) {
-  valor   <- match.arg(valor)
-  versoes <- c(normal = "'Sem hierarquia'", hierarquica = "'Com hierarquia ('*sigma*')'",
-               sigma_t = "'Com hierarquia ('*sigma[t]*')'")
-  df$painel <- factor(versoes[df$prior_delta], levels = versoes)
+                                 suave = FALSE, minimo = 0.5,
+                                 paineis = c(normal = "'Sem hierarquia'",
+                                             hierarquica = "'Com hierarquia ('*sigma*')'",
+                                             sigma_t = "'Com hierarquia ('*sigma[t]*')'")) {
+  valor     <- match.arg(valor)
+  df$painel <- factor(paineis[df$prior_delta], levels = paineis)
   df$linha  <- paste0(df$J, ifelse(df$mirt_convergiu, "", "*"))
   df$linha  <- factor(df$linha, levels = rev(unique(df$linha[order(df$J)])))
   df$grupo  <- factor(sprintf("T == %d", df$T))
@@ -463,9 +489,9 @@ salvar_mapa_calor_m3 <- function(df, valor = c("cobertura", "largura"), arquivo,
 
   if (valor == "cobertura") {
     # Limites simetricos em torno de 0,9: desvios iguais recebem a mesma intensidade
-    paleta  <- scales::gradient_n_pal(c("#ec4647", "#efefef", "#257de0"), c(0.5, 0.9, 1.3))
-    limites <- c(0.5, 1)
-    marcas  <- seq(0.5, 1, 0.1)
+    paleta  <- scales::gradient_n_pal(c("#ec4647", "#efefef", "#257de0"), c(minimo, 0.9, 1.8 - minimo))
+    limites <- c(minimo, 1)
+    marcas  <- seq(minimo, 1, if (minimo < 0.5) 0.2 else 0.1)
     rotulo  <- function(x) sprintf("%.0f%%", floor(100 * x + 0.5))
     legenda <- function(x) paste0(ifelse(x == limites[1], "\u2264 ", ""), rotulo(x))
     titulo  <- "Cobertura do IC 90%"
@@ -479,7 +505,7 @@ salvar_mapa_calor_m3 <- function(df, valor = c("cobertura", "largura"), arquivo,
     titulo  <- "Largura do IC 90%"
   }
   if (suave) {
-    paleta <- if (valor == "cobertura") scales::gradient_n_pal(c("indianred", "white", "white"), c(0.5, 0.9, 1))
+    paleta <- if (valor == "cobertura") scales::gradient_n_pal(c("indianred", "white", "white"), c(minimo, 0.9, 1))
               else scales::gradient_n_pal(c("white", "steelblue"), limites)
   }
   df$valor <- df[[valor]]
