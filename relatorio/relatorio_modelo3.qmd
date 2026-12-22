@@ -2,13 +2,13 @@
 title: "Modelo 3: efeito da IA livre no tempo"
 subtitle: "Relatório parcial de Iniciação Científica"
 author: "Atilio Souza Mantovani"
-date: "2026-12-16"
+date: "2026-12-22"
 date-format: "D [de] MMMM [de] YYYY"
 lang: pt-BR
 format:
   typst:
     papersize: a4
-    margin: {x: 2.8cm, y: 2.6cm}
+    margin: {x: 2.5cm, y: 2cm}
     mainfont: "New Computer Modern"
     fontsize: 11pt
     section-numbering: "1.1"
@@ -21,7 +21,7 @@ format:
 
 # Objetivo
 
-O projeto estuda como o uso de IA altera a habilidade de uma pessoa ao longo do tempo, medida pela Teoria de Resposta ao Item. Nos Modelos 1 e 2, o efeito da IA aparece no primeiro tempo e depois diminui, sem mudar de sinal. No Modelo 3, o efeito é livre em cada tempo e pode aumentar, diminuir ou trocar de sinal. Neste relatório, usamos dados simulados para verificar se o modelo recupera esses efeitos.
+O projeto estuda como o uso de IA altera a habilidade de uma pessoa ao longo do tempo, medida pela Teoria de Resposta ao Item. Nos Modelos 1 e 2, o efeito da IA aparece no primeiro tempo e depois diminui, sem mudar de sinal. No Modelo 3, o efeito é livre em cada tempo e pode aumentar, diminuir ou trocar de sinal. Neste relatório, usamos dados simulados para verificar se o modelo recupera esses efeitos e o que muda quando o desvio padrão deles também varia no tempo.
 
 # Modelo
 
@@ -39,60 +39,83 @@ $$
 
 em que $\theta_{i0}$ é a habilidade inicial, $I_i$ indica se a pessoa usa IA, $\delta_{it}$ é o efeito da IA na pessoa $i$ no tempo $t$ e $\delta_h$ é o ganho por tempo, comum a todos.
 
-Ajustamos duas versões do modelo. Na versão sem hierarquia, os efeitos são independentes, com priori $\delta_{it} \sim N(0, 1)$. Na versão com hierarquia, $\delta_{it} \sim N(\mu_t, \sigma)$, em que $\mu_t$ é o efeito médio da IA no tempo $t$ e $\sigma$ é o desvio padrão entre as pessoas. As prioris são $N(0, 1)$ para $\mu_t$ e normal truncada em zero, $N^{+}(0, 1)$, para $\sigma$.
+Ajustamos três versões do modelo, que diferem na priori dos efeitos. Na versão sem hierarquia, eles são independentes, com $\delta_{it} \sim N(0, 1)$. Na versão com hierarquia, $\delta_{it} \sim N(\mu_t, \sigma)$, em que $\mu_t$ é o efeito médio da IA no tempo $t$ e $\sigma$ é o desvio padrão entre as pessoas, igual em todos os tempos. Na terceira versão, $\delta_{it} \sim N(\mu_t, \sigma_t)$, com um desvio padrão para cada tempo. As prioris são $N(0, 1)$ para $\mu_t$ e normal truncada em zero, $N^{+}(0, 1)$, para $\sigma$ e para cada $\sigma_t$.
 
 # Simulação
 
-Simulamos 50 pessoas, com 5, 10 ou 15 itens ($J$) e 3 ou 4 tempos ($T$, contando o tempo 0). São 6 conjuntos de dados, cada um ajustado com as duas versões, num total de 12 ajustes. A @tbl-valores mostra os valores usados.
+Simulamos 50 pessoas, com 5, 10 ou 15 itens ($J$) e 3 ou 4 tempos ($T$, contando o tempo\ 0). São 6 conjuntos de dados, cada um ajustado com as três versões, num total de 18 ajustes. As pessoas são as mesmas em todos, mas os itens são sorteados de novo em cada um. A @tbl-valores mostra os valores usados. As médias $\mu_t$ foram escolhidas para repetir a trajetória média do Modelo 1. Com elas, espera-se que cerca de 26% dos usuários tenham efeito positivo no tempo 1 e negativo no tempo 2, o que não pode ocorrer nos Modelos 1 e 2.
 
 | Quantidade | Valor na simulação |
 |:---|:---|
 | Habilidade inicial | $\theta_{i0} \sim N(0, 1)$ |
 | Uso de IA | probabilidade 0,9 (48 das 50 pessoas) |
-| Efeito da IA | $\delta_{it}$ normal, com $\mu_t$ = 0,50; 0,25; 0,15 e $\sigma$ = 0,5 |
+| Efeito da IA | $\delta_{it}$ normal, com $\mu_t$ = 0,50; 0,25; 0,15 |
+| Desvio padrão do efeito | $\sigma$ = 0,5 em todos os tempos |
 | Ganho comum | $\delta_h$ = 0,1 por tempo |
 
 : Valores verdadeiros da simulação. {#tbl-valores tbl-colwidths="[35,65]"}
 
-As médias $\mu_t$ foram escolhidas para repetir a trajetória média do Modelo 1. Com esses valores, espera-se que cerca de 26% dos usuários tenham efeito positivo no tempo 1 e negativo no tempo 2, o que não pode ocorrer nos Modelos 1 e 2.
-
-Os parâmetros dos itens foram estimados no tempo 0 com o pacote mirt e entraram como fixos no Stan. Usamos 4 cadeias, com 1.000 iterações cada após o aquecimento.
+Os parâmetros dos itens foram estimados no tempo 0 com o pacote mirt e entraram como fixos no Stan. O mirt, que usa só as respostas do tempo 0, não convergiu nos cenários de 5 e de 15 itens com $T$\ =\ 4. Isso se deve aos itens e às respostas sorteados neles, e não ao número de tempos. No Stan, usamos 4 cadeias, com 1.000 iterações cada após o aquecimento.
 
 # Resultados
 
-As cadeias convergiram nos 12 ajustes, sem divergências, com $\hat{R}$ máximo de 1,008 e tamanho efetivo de amostra mínimo de 434.
+Não houve divergências nos 18 ajustes, e o tamanho efetivo de amostra mínimo foi de 434. O maior $\hat{R}$ foi 1,011, para $\sigma_1$ na versão com $\sigma_t$, com 5 itens e $T$\ =\ 3. Repetimos esse ajuste com o dobro de iterações: o $\hat{R}$ máximo caiu para 1,004 e as estimativas praticamente não mudaram.
 
-## Efeito médio da IA
+## Cobertura dos intervalos
 
-A @fig-medio mostra o efeito médio estimado em cada cenário. O valor verdadeiro é a média dos efeitos simulados para os 48 usuários de IA.
+A @fig-cobertura mostra, em cada cenário e tempo, a porcentagem dos 48 usuários de IA cujo intervalo de credibilidade de 90% contém o efeito verdadeiro. O esperado é um valor próximo de 90%. Com 48 pessoas, resultados entre 81% e 98% ainda são compatíveis com ele (faixa de 95% da distribuição binomial).
 
-![Efeito médio da IA em cada tempo, com média a posteriori e intervalo de 90%. A linha tracejada é o valor verdadeiro.](efeito_medio.png){#fig-medio width=100%}
+![Porcentagem dos intervalos de 90% que contêm o efeito individual verdadeiro, por número de itens e tempo. O asterisco marca os cenários em que o mirt não convergiu.](mapa_cobertura.png){#fig-cobertura width=100%}
 
-O intervalo de 90% contém o valor verdadeiro em 13 dos 15 casos na versão com hierarquia e em 5 dos 15 na versão sem hierarquia. Os intervalos da versão com hierarquia são, porém, cerca de três vezes mais largos (1,10 contra 0,37, em média), e o erro médio da estimativa é um pouco maior (0,29 contra 0,23). Ou seja, a hierarquia melhora a cobertura, mas não a precisão da estimativa.
+Nos quatro cenários em que o mirt convergiu, a cobertura média foi de 89% sem hierarquia, 94% com $\sigma$ e 90% com $\sigma_t$. Nos outros dois, ela caiu para 78%, 69% e 69%, na mesma ordem. O pior caso é o de 15 itens e $T$\ =\ 4: em $t$\ =\ 3, só 35% dos intervalos das versões com hierarquia contêm o valor verdadeiro. Nesse cenário, $\delta_h$ foi subestimado (cerca de −0,25, contra 0,10) e o efeito médio foi superestimado (1,45, contra 0,24), o que desloca os intervalos de todas as pessoas.
 
-Na versão sem hierarquia, as estimativas ficam próximas de zero por causa da priori. Com 48 efeitos independentes $N(0, 1)$, a média deles tem, a priori, desvio padrão de 0,14 em torno de zero, o que é bastante informativo.
+A queda está ligada à estimação dos itens. Refizemos os dois cenários com os valores verdadeiros de $a_j$ e $b_j$, e a cobertura média subiu para 94% sem hierarquia e 93% nas duas versões com hierarquia.
 
-O desvio padrão $\sigma$ foi superestimado nos três cenários com $T = 4$, nos quais o intervalo não contém o valor verdadeiro.
+## Largura dos intervalos
+
+A @fig-largura mostra a largura média dos mesmos intervalos. Usar um desvio padrão por tempo não os deixou mais estreitos: a largura média é de 2,23 com $\sigma_t$, 2,25 com $\sigma$ e 2,19 sem hierarquia.
+
+![Largura média dos intervalos de 90% dos efeitos individuais, por itens e tempo.](mapa_largura.png){#fig-largura width=100%}
+
+O que muda é a distribuição entre os tempos. Com 10 itens e $T$\ =\ 3, por exemplo, a largura passa de 2,08 para 1,50 em $t$\ =\ 1 e de 2,57 para 2,97 em $t$\ =\ 2. Em geral, os intervalos ficam mais estreitos quando $\sigma_t$ é estimado abaixo do $\sigma$ único e mais largos quando fica acima.
+
+## Desvio padrão e efeito médio
+
+O $\sigma$ único foi superestimado nos três cenários com $T$\ =\ 4, nos quais o intervalo não contém o valor verdadeiro. A versão com $\sigma_t$ mostra em que tempo isso acontece: com 10 itens e $T$\ =\ 4, por exemplo, a estimativa é de 1,09 em $t$\ =\ 3, contra 0,61 e 0,53 nos dois primeiros tempos. No total, os intervalos de $\sigma_t$ contêm o valor verdadeiro em 7 dos 15 casos, sendo só 2 dos 9 com $T$\ =\ 4. Quando refizemos esses ajustes com $a_j$ e $b_j$ verdadeiros, os 9 passaram a contê-lo.
+
+O efeito médio da IA continua com intervalos largos, de 1,12 em média com $\sigma_t$ e 1,10 com $\sigma$, contra 0,37 sem hierarquia. Eles contêm o valor verdadeiro em 13 dos 15 casos nas duas versões com hierarquia e em 5 dos 15 na versão sem hierarquia. Como a largura quase não mudou com $\sigma_t$, ela não se deve ao desvio padrão compartilhado entre os tempos. O motivo é que, com apenas 2 pessoas sem IA, é difícil separar o efeito médio do ganho comum $t\,\delta_h$. A soma dos dois é estimada com intervalos bem mais estreitos, de 0,49 com $\sigma_t$ e 0,46 com $\sigma$.
+
+Na versão sem hierarquia, os intervalos são estreitos por causa da priori. Com 48 efeitos independentes $N(0, 1)$, a média deles tem, a priori, desvio padrão de 0,14 em torno de zero, o que puxa as estimativas para zero.
 
 ## Efeitos individuais
 
 A @tbl-individuais compara os efeitos $\delta_{it}$ estimados com os verdadeiros, usando a correlação e a raiz do erro quadrático médio (REQM).
 
-| $J$ | $T$ | mirt convergiu | Correlação (sem) | Correlação (com) | REQM (sem) | REQM (com) |
-|:-:|:-:|:-:|:-:|:-:|:-:|:-:|
-| 5 | 3 | sim | 0,23 | 0,23 | 0,75 | 0,60 |
-| 10 | 3 | sim | 0,45 | 0,46 | 0,65 | 0,60 |
-| 15 | 3 | sim | 0,49 | 0,51 | 0,61 | 0,46 |
-| 5 | 4 | não | 0,21 | 0,23 | 0,82 | 0,94 |
-| 10 | 4 | sim | 0,46 | 0,46 | 0,65 | 0,54 |
-| 15 | 4 | não | 0,33 | 0,33 | 0,75 | 0,99 |
+| $J$ | $T$ | mirt convergiu | Corr. (sem) | Corr. ($\sigma$) | Corr. ($\sigma_t$) | REQM (sem) | REQM ($\sigma$) | REQM ($\sigma_t$) |
+|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|
+| 5 | 3 | sim | 0,23 | 0,23 | 0,23 | 0,75 | 0,60 | 0,61 |
+| 10 | 3 | sim | 0,45 | 0,46 | 0,45 | 0,65 | 0,60 | 0,67 |
+| 15 | 3 | sim | 0,49 | 0,51 | 0,51 | 0,61 | 0,46 | 0,46 |
+| 5 | 4 | não | 0,21 | 0,23 | 0,23 | 0,82 | 0,94 | 0,92 |
+| 10 | 4 | sim | 0,46 | 0,46 | 0,46 | 0,65 | 0,54 | 0,57 |
+| 15 | 4 | não | 0,33 | 0,33 | 0,33 | 0,75 | 0,99 | 0,99 |
 
-: Recuperação dos efeitos individuais, sem e com hierarquia (média dos tempos). {#tbl-individuais tbl-colwidths="[7,7,22,17,17,15,15]"}
+: Recuperação dos efeitos individuais nas três versões (média dos tempos). {#tbl-individuais tbl-colwidths="[6,5,20,11,11,11,12,12,12]"}
 
-Com 5 itens, a correlação fica perto de 0,2 e os efeitos individuais quase não são recuperados. Com 10 ou 15 itens, ela chega a cerca de 0,5 nos cenários em que o mirt convergiu. A hierarquia reduziu o erro nesses cenários e também no de 5 itens e 3 tempos, mas aumentou nos dois em que o mirt não convergiu.
+A correlação é quase a mesma nas três versões. Com 5 itens, ela fica perto de 0,2 e os efeitos individuais quase não são recuperados. Com 10 ou 15 itens, chega a cerca de 0,5 nos cenários em que o mirt convergiu. Nesses cenários, a hierarquia reduziu o erro em quase todos os casos, mas ele aumentou nos dois em que o mirt não convergiu. Entre $\sigma$ e $\sigma_t$, a diferença é pequena.
+
+## Habilidades
+
+As habilidades $\theta_{it}$ são mais bem recuperadas que os efeitos, com resultados parecidos nas três versões. Com 10 ou 15 itens e o mirt convergindo, a correlação média com os valores verdadeiros fica entre 0,82 e 0,89, e a cobertura, entre 79% e 88%. Nos outros cenários, elas caem para 0,59 a 0,78 e 63% a 72%. A cobertura é menor que 90% em boa parte porque o mirt fixa em zero a média das habilidades no tempo 0, que nesta amostra é de cerca de 0,26, o que desloca as estimativas para baixo. Com $a_j$ e $b_j$ verdadeiros, a cobertura subiu de 74% para 90% nos cenários com $T$\ =\ 4.
 
 # Limitações
 
-Apenas 2 das 50 pessoas não usam IA, e é a comparação com elas que permite separar $\delta_{it}$ de $\delta_h$. Isso ajuda a explicar a largura dos intervalos na versão com hierarquia. Além disso, com 50 pessoas as estimativas de $a_j$ e $b_j$ são instáveis, e o Stan as trata como valores conhecidos, sem considerar esse erro.
+O desvio padrão verdadeiro é igual em todos os tempos, o que favorece a versão com $\sigma$ único. Para avaliar o ganho de usar $\sigma_t$, seria preciso simular também dados em que a variação entre as pessoas muda com o tempo.
 
-Cada cenário foi simulado uma única vez, com a mesma semente e as mesmas pessoas. Por isso, as contagens de cobertura valem só para estes dados. Para avaliar o método em geral, seria preciso repetir a simulação com várias sementes.
+Apenas 2 das 50 pessoas não usam IA, e é a comparação com elas que permite separar $\delta_{it}$ de $\delta_h$. Além disso, com 50 pessoas as estimativas de $a_j$ e $b_j$ são instáveis, e o Stan as trata como valores conhecidos, sem considerar esse erro.
+
+Cada cenário foi simulado uma única vez, com a mesma semente e as mesmas pessoas. Por isso, as porcentagens de cobertura valem só para estes dados. Para avaliar o método em geral, seria preciso repetir a simulação com várias sementes.
+
+# Conclusão
+
+Nestas simulações, o Modelo 3 recuperou só em parte os efeitos individuais da IA. Quando o mirt convergiu, a correlação com os valores verdadeiros foi de cerca de 0,5 com 10 ou 15 itens e de 0,2 com 5. As habilidades foram mais bem recuperadas, com correlação acima de 0,8 nos melhores cenários. A hierarquia, em geral, reduziu o erro dos efeitos quando o mirt convergiu e o aumentou quando não convergiu. Usar um desvio padrão por tempo não deixou os intervalos mais estreitos, mas falta avaliar isso em dados nos quais ele varie. O que mais limitou os resultados foi estimar os itens com 50 pessoas e ter poucas pessoas sem IA.

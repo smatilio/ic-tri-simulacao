@@ -1,52 +1,78 @@
-# Figura e numeros do relatorio do Modelo 3
-# Precisa dos ajustes em output/m3_*. Rode da raiz do projeto: source("relatorio/figura.R")
-library(ggplot2)
+# Figuras e numeros do relatorio do Modelo 3
+# Precisa dos ajustes em output/m3_* e de output/resumo_grade_m3.csv (scripts/06_rodar_grade.R).
+# Rode da raiz do projeto: source("relatorio/figura.R")
+source("R/funcoes.R")
 
-versoes <- c(normal = "Sem hierarquia", hierarquica = "Com hierarquia")
-grade   <- expand.grid(v = names(versoes), J = c(5, 10, 15), T = 3:4, stringsAsFactors = FALSE)
+tab     <- read.csv2("output/resumo_grade_m3.csv")
+versoes <- c(normal = "sem hierarquia", hierarquica = "com sigma", sigma_t = "com sigma_t")
+ler     <- function(cen, arq) read.csv2(file.path("output", cen, arq))
 
-# Efeito medio da IA entre os usuarios, por tempo: o mesmo alvo nas duas versoes
-medios <- do.call(rbind, Map(function(v, J, T) {
-  pasta <- sprintf("output/m3_%s_N50_J%d_T%d", v, J, T)
-  verd  <- readRDS(file.path(pasta, "simulacao.rds"))$verdadeiros
-  s     <- readRDS(file.path(pasta, "fit_stan.rds"))$summary("media_delta")
-  data.frame(versao = versoes[[v]], J, T, t = seq_len(T - 1), media = s$mean, q5 = s$q5, q95 = s$q95,
-             real = unname(colMeans(verd$delta_hm[verd$idx_ia, , drop = FALSE])))
-}, grade$v, grade$J, grade$T))
+# Figuras: cobertura e largura dos IC 90% dos efeitos individuais, em cada (J, t)
+ic <- intervalos_m3(tab)
+invisible(salvar_mapa_calor_m3(ic, "cobertura", "relatorio/mapa_cobertura.png", "serif"))
+invisible(salvar_mapa_calor_m3(ic, "largura", "relatorio/mapa_largura.png", "serif"))
 
-# Efeitos individuais: media dos tempos em cada cenario
-indiv <- do.call(rbind, Map(function(v, J, T) {
-  r <- read.csv2(sprintf("output/m3_%s_N50_J%d_T%d/resultado_stan.csv", v, J, T))
-  r <- r[grepl("^d_hm_ia", r$parametro), ]
-  data.frame(versao = versoes[[v]], J, T, r = mean(r$correlacao), rmse = mean(r$RMSE))
-}, grade$v, grade$J, grade$T))
+# Efeito medio da IA entre os usuarios, por tempo, e a largura da soma dele com t * delta_h
+medio <- do.call(rbind, Map(function(cen, v) {
+  verd <- readRDS(file.path("output", cen, "simulacao.rds"))$verdadeiros
+  s    <- as.matrix(readRDS(file.path("output", cen, "fit_stan.rds"))$draws(c("media_delta", "d_h"), format = "matrix"))
+  real <- colMeans(verd$delta_hm[verd$idx_ia, , drop = FALSE])
+  do.call(rbind, lapply(seq_along(real), function(t) {
+    q <- quantile(s[, t], c(0.05, 0.95))
+    data.frame(prior_delta = v, cobre = q[[1]] <= real[t] & real[t] <= q[[2]], largura = q[[2]] - q[[1]],
+               largura_soma = diff(quantile(s[, t] + t * s[, "d_h"], c(0.05, 0.95)))[[1]],
+               erro = abs(mean(s[, t]) - real[t]))
+  }))
+}, tab$cenario, tab$prior_delta))
 
-medios$cobre <- medios$q5 <= medios$real & medios$real <= medios$q95
-resumo <- do.call(rbind, lapply(split(medios, medios$versao), function(d) {
-  data.frame(versao = d$versao[1], cobertos = sum(d$cobre), total = nrow(d),
-             largura = mean(d$q95 - d$q5), erro = mean(abs(d$media - d$real)))
+# Desvio padrao dos efeitos (sigma ou sigma_t); o valor verdadeiro e 0,5 em todos os tempos
+sigma <- do.call(rbind, lapply(tab$cenario[tab$prior_delta != "normal"], function(cen) {
+  g <- ler(cen, "recuperacao_globais.csv")
+  cbind(cenario = cen, g[grepl("^sigma_delta", g$variable), c("variable", "mean", "q5", "q95", "coberto_90")])
 }))
-print(resumo, digits = 3, row.names = FALSE)
-print(indiv, digits = 2, row.names = FALSE)
 
-# Figura: intervalos de 90% por cenario
-virgula <- function(x) sub(".", ",", format(x, trim = TRUE), fixed = TRUE)
-medios$cenario <- factor(sprintf("J = %d, T = %d", medios$J, medios$T),
-                         levels = rev(unique(sprintf("J = %d, T = %d", medios$J, medios$T))))
-medios$tempo <- paste("t =", medios$t)
-posicao <- position_dodge(width = 0.55)
+# Diagnostico: cenarios com T = 4 refeitos com a_j e b_j verdadeiros (ITENS_FIXOS = "verdadeiro")
+extra <- tab[tab$T == 4, ]
+extra$pasta <- paste0(extra$cenario, "_itens_verdadeiro")
+extra <- extra[dir.exists(file.path("output", extra$pasta)), ]
+itens_ok <- do.call(rbind, Map(function(cen, v, J) {
+  r <- ler(cen, "resultado_stan.csv")
+  g <- ler(cen, "recuperacao_globais.csv")
+  s <- g$coberto_90[grepl("^sigma_delta", g$variable)]
+  data.frame(versao = versoes[[v]], J, cobertura = mean(r$cobertura[grepl("^d_hm_ia", r$parametro)]),
+             sigma_cobertos = sum(s), sigma_total = length(s))
+}, extra$pasta, extra$prior_delta, extra$J))
 
-p <- ggplot(medios, aes(media, cenario, colour = versao, shape = versao)) +
-  geom_vline(aes(xintercept = real), linetype = "dashed", colour = "grey45", linewidth = 0.35) +
-  geom_linerange(aes(xmin = q5, xmax = q95), position = posicao, linewidth = 0.5) +
-  geom_point(position = posicao, size = 1.7, fill = "white") +
-  facet_wrap(~ tempo, nrow = 1) +
-  scale_colour_manual(values = c("Com hierarquia" = "black", "Sem hierarquia" = "grey55")) +
-  scale_shape_manual(values = c("Com hierarquia" = 16, "Sem hierarquia" = 21)) +
-  scale_x_continuous(labels = virgula) +
-  labs(x = "Efeito médio da IA", y = NULL, colour = NULL, shape = NULL) +
-  theme_classic(base_size = 10, base_family = "serif") +
-  theme(strip.background = element_blank(), legend.position = "bottom",
-        axis.ticks.y = element_blank(), panel.spacing = unit(12, "pt"))
+# Efeitos individuais: correlacao e REQM, media dos tempos
+indiv <- do.call(rbind, Map(function(cen, v, J, T) {
+  r <- ler(cen, "resultado_stan.csv")
+  r <- r[grepl("^d_hm_ia", r$parametro), ]
+  data.frame(versao = versoes[[v]], J, T, r = mean(r$correlacao), reqm = mean(r$RMSE))
+}, tab$cenario, tab$prior_delta, tab$J, tab$T))
 
-ggsave("relatorio/efeito_medio.png", p, width = 6.3, height = 3.3, dpi = 400)
+# Habilidades: correlacao e cobertura, media dos tempos
+hab <- function(cen) {
+  r <- ler(cen, "resultado_stan.csv")
+  colMeans(r[grepl("^theta", r$parametro), c("correlacao", "cobertura")])
+}
+habil  <- cbind(tab[, c("prior_delta", "J", "T", "mirt_convergiu")], t(sapply(tab$cenario, hab)))
+theta0 <- readRDS(file.path("output", tab$cenario[1], "simulacao.rds"))$verdadeiros$theta[, 1]
+
+por_versao <-function(x) factor(versoes[x], versoes)
+cat("Convergencia: R-hat maximo", round(max(tab$rhat_max), 3), "| ESS minimo", round(min(tab$ess_bulk_min)),
+    "| divergencias", sum(tab$divergencias), "\n\nCobertura e largura dos intervalos individuais\n")
+print(aggregate(cbind(cobertura, largura) ~ por_versao(prior_delta), ic, mean), digits = 3)
+print(aggregate(cobertura ~ por_versao(prior_delta) + mirt_convergiu, ic, mean), digits = 3)
+cat("\nEfeito medio (15 casos por versao)\n")
+print(aggregate(cobre ~ por_versao(prior_delta), medio, sum))
+print(aggregate(cbind(largura, largura_soma, erro) ~ por_versao(prior_delta), medio, mean), digits = 3)
+cat("\nDesvio padrao dos efeitos\n")
+print(sigma, digits = 3, row.names = FALSE)
+cat("\nT = 4 com os itens verdadeiros\n")
+print(itens_ok, digits = 3, row.names = FALSE)
+cat("\nEfeitos individuais\n")
+print(reshape(indiv, idvar = c("J", "T"), timevar = "versao", direction = "wide"), digits = 3, row.names = FALSE)
+cat("\nHabilidades (media verdadeira no tempo 0:", round(mean(theta0), 3), ")\n")
+print(habil, digits = 3, row.names = FALSE)
+if (nrow(extra) > 0) cat("Cobertura media com T = 4:", round(mean(habil$cobertura[habil$T == 4]), 3),
+                         "| com os itens verdadeiros:", round(mean(sapply(extra$pasta, hab)["cobertura", ]), 3), "\n")
