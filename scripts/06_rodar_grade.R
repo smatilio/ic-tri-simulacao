@@ -9,7 +9,10 @@
 # Uso no terminal: Rscript scripts/06_rodar_grade.R
 #
 # Para a grade do Modelo 3 (gera output/resumo_grade_m3.csv e o PDF *_m3.pdf):
-#   Sys.setenv(GRADE = "m3_normal,m3_hierarquica"); source("scripts/06_rodar_grade.R")
+#   Sys.setenv(GRADE = "m3_normal,m3_hierarquica,m3_sigma_t"); source("scripts/06_rodar_grade.R")
+#
+# Para aproveitar os cenarios que ja estao prontos em output/ e rodar so os que faltam:
+#   Sys.setenv(REAPROVEITAR = "1")
 
 source("R/funcoes.R")
 
@@ -45,10 +48,17 @@ for (k in seq_len(nrow(grade))) {
     SOBRESCREVER = "1"
   )
 
-  message(sprintf("\n================ [%d/%d] %s | N=%d | J=%d | T=%d ================",
-                  k, nrow(grade), row$espec, row$n_ind, row$n_itens, row$n_tempos))
+  env_cfg <- rodar_script_isolado("R/config.R")
+  pasta   <- pasta_simulacao(env_cfg$config)
+  # Pronto = tem o ajuste do Stan e a tabela final dos diagnosticos (etapas 03 e 04)
+  pronto  <- identical(Sys.getenv("REAPROVEITAR"), "1") &&
+    all(file.exists(file.path(pasta, c("fit_stan.rds", "resultado_stan.csv", "individuos_criticos.csv"))))
 
-  status <- tryCatch({
+  message(sprintf("\n================ [%d/%d] %s | N=%d | J=%d | T=%d%s ================",
+                  k, nrow(grade), row$espec, row$n_ind, row$n_itens, row$n_tempos,
+                  if (pronto) " | ja pronto" else ""))
+
+  status <- if (pronto) "ok" else tryCatch({
     rodar_script_isolado("scripts/01_simulacao.R")
     rodar_script_isolado("scripts/02_recuperacao_mirt.R")
     rodar_script_isolado("scripts/03_recuperacao_stan.R")
@@ -59,9 +69,6 @@ for (k in seq_len(nrow(grade))) {
                     row$espec, row$n_itens, row$n_tempos, conditionMessage(e)))
     paste("erro:", conditionMessage(e))
   })
-
-  env_cfg <- rodar_script_isolado("R/config.R")
-  pasta   <- pasta_simulacao(env_cfg$config)
 
   if (identical(status, "ok")) {
     conv <- read.csv2(file.path(pasta, "convergencia_geral.csv"))
@@ -132,11 +139,12 @@ write.csv2(tab_final, arq_resumo, row.names = FALSE, na = "")
 message("\nResumo consolidado salvo em ", arq_resumo, ":")
 print(tab_final[, c("cenario", "rhat_max", "ess_bulk_min", "divergencias", "cor_theta_t0", "cor_theta_t1", "cor_phi_ia", "status")])
 
-# Gera automaticamente o relatorio consolidado 100% PDF de todos os cenarios
-if (file.exists("scripts/07_gerar_relatorio.R")) {
-  message("\nGerando relatorio consolidado 100% PDF...")
+# Gera automaticamente o relatorio em PDF de todos os cenarios (um script por grade)
+relatorio <- switch(sufixo_grade(), m1_m2 = "scripts/07_gerar_relatorio.R", m3 = "scripts/08_relatorio_m3.R")
+if (!is.null(relatorio)) {
+  message("\nGerando o relatorio em PDF...")
   tryCatch(
-    rodar_script_isolado("scripts/07_gerar_relatorio.R"),
+    rodar_script_isolado(relatorio),
     error = function(e) warning("Nao foi possivel gerar o relatorio automatico: ", conditionMessage(e))
   )
 }
