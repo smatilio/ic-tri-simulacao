@@ -3,7 +3,8 @@
 # Escolha o modelo, a prior de delta (para m2 e m3) e o tamanho da grade:
 #   - modelo:      "m1" (base homogeneo positivo), "m2" (delta individual em R)
 #                  ou "m3" (delta livre por pessoa e por tempo, sem phi)
-#   - prior_delta: "normal" (N(0,1), sem hierarquia) ou "hierarquica" (N(mu, sigma))
+#   - prior_delta: "normal" (N(0,1), sem hierarquia), "hierarquica" (N(mu, sigma))
+#                  ou "sigma_t" (so no m3: N(mu_t, sigma_t), um sigma por tempo)
 #                  [ignorado em m1, onde delta_hm e escalar positivo]
 #   - n_ind:       50 (padrao da reuniao)
 #   - n_itens:     5, 10 ou 15
@@ -27,6 +28,7 @@ arquivo_stan_para <- function(modelo, prior_delta) {
   if (modelo == "m2" && prior_delta == "hierarquica") return("stan/m2_hierarquico.stan")
   if (modelo == "m3" && prior_delta == "normal")      return("stan/m3_normal.stan")
   if (modelo == "m3" && prior_delta == "hierarquica") return("stan/m3_hierarquico.stan")
+  if (modelo == "m3" && prior_delta == "sigma_t")     return("stan/m3_sigma_t.stan")
   stop("Combinacao invalida: modelo = '", modelo, "', prior_delta = '", prior_delta, "'.")
 }
 

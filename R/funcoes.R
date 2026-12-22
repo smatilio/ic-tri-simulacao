@@ -34,9 +34,13 @@ inits_para_modelo <- function(modelo, prior_delta, n_ind, n_ia, theta0_mirt = NU
     if (modelo != "m3") ini$phi_ia <- runif(n_ia, 0.25, 0.75)
     if (modelo == "m3" && prior_delta == "normal") {
       ini$d_hm_ia <- matrix(rnorm(n_ia * n_passos, 0.2, 0.3), n_ia, n_passos)
-    } else if (modelo == "m3" && prior_delta == "hierarquica") {
+    } else if (modelo == "m3" && prior_delta %in% c("hierarquica", "sigma_t")) {
       ini$mu_delta    <- as.array(rnorm(n_passos, 0.3, 0.2))
-      ini$sigma_delta <- runif(1, 0.2, 0.8)
+      ini$sigma_delta <- if (prior_delta == "sigma_t") {
+        as.array(runif(n_passos, 0.2, 0.8))   # um sigma por tempo
+      } else {
+        runif(1, 0.2, 0.8)
+      }
       ini$z_delta     <- matrix(rnorm(n_ia * n_passos, 0, 0.3), n_ia, n_passos)
     } else if (modelo == "m1") {
       ini$d_hm <- runif(1, 0.2, 0.8)
@@ -111,7 +115,7 @@ nome_simulacao <- function(config) {
 pasta_simulacao <- function(config) file.path("output", nome_simulacao(config))
 
 # Especificacoes da grade (06 e 07). Padrao: Modelos 1 e 2. Para o Modelo 3:
-#   Sys.setenv(GRADE = "m3_normal,m3_hierarquica")
+#   Sys.setenv(GRADE = "m3_normal,m3_hierarquica,m3_sigma_t")
 especs_grade <- function() {
   trimws(strsplit(Sys.getenv("GRADE", "m1,m2_normal,m2_hierarquica"), ",")[[1]])
 }
@@ -169,12 +173,33 @@ extrair_resumo_theta <- function(fit, verd) {
 
 # Resumo de d_hm_ia[k, t] do m3, alinhado com o efeito verdadeiro de cada usuario
 resumo_efeitos_m3 <- function(fit, verd) {
-  res <- as.data.frame(fit$summary("d_hm_ia"))
+  alinhar_efeitos_m3(as.data.frame(fit$summary("d_hm_ia")), verd)
+}
+
+alinhar_efeitos_m3 <- function(res, verd) {
   ind <- do.call(rbind, regmatches(res$variable, regexec("\\[([0-9]+),([0-9]+)\\]", res$variable)))
   res$k     <- as.integer(ind[, 2])
   res$tempo <- as.integer(ind[, 3])
   res$verdadeiro <- verd$delta_hm[cbind(verd$idx_ia[res$k], res$tempo)]
   res
+}
+
+# IC 90% dos efeitos individuais do m3, para os mapas de calor. Uma linha por cenario e
+# tempo: quantos usuarios de IA tem o efeito verdadeiro dentro do proprio intervalo e a
+# largura media dos intervalos. `tab` e o resumo da grade (output/resumo_grade_m3.csv).
+intervalos_m3 <- function(tab) {
+  do.call(rbind, lapply(seq_len(nrow(tab)), function(i) {
+    pasta <- file.path("output", tab$cenario[i])
+    verd  <- readRDS(file.path(pasta, "simulacao.rds"))$verdadeiros
+    res   <- read.csv2(file.path(pasta, "convergencia_parametros.csv"))
+    res   <- alinhar_efeitos_m3(res[grepl("^d_hm_ia\\[", res$variable), ], verd)
+    por_t <- lapply(split(res, res$tempo), function(s) {
+      data.frame(tempo = s$tempo[1], n = nrow(s), cobertura = cobertura(s$verdadeiro, s),
+                 largura = mean(s$q95 - s$q5))
+    })
+    cbind(tab[i, c("prior_delta", "J", "T", "mirt_convergiu")], do.call(rbind, por_t),
+          row.names = NULL)
+  }))
 }
 
 # Uma linha da tabela de recuperacao (resultado_stan.csv)
@@ -192,13 +217,16 @@ linha_recuperacao <- function(parametro, verdadeiro, res) {
 }
 
 # Parametros globais de cada modelo (para tabelas e traceplots).
-# No m3 ha um valor por tempo: mu_delta[t] no hierarquico e, no sem hierarquia,
-# a media dos efeitos dos usuarios (media_delta[t], calculada no Stan).
+# No m3 ha um valor por tempo: mu_delta[t] nas versoes com hierarquia (e tambem
+# sigma_delta[t] no sigma_t) e, no sem hierarquia, a media dos efeitos dos usuarios
+# (media_delta[t], calculada no Stan).
 parametros_globais <- function(config) {
   if (config$modelo == "m3") {
     k <- seq_len(config$n_tempos - 1L)
     if (config$prior_delta == "hierarquica") {
       c(sprintf("mu_delta[%d]", k), "sigma_delta", "d_h")
+    } else if (config$prior_delta == "sigma_t") {
+      c(sprintf("mu_delta[%d]", k), sprintf("sigma_delta[%d]", k), "d_h")
     } else {
       c(sprintf("media_delta[%d]", k), "d_h")
     }
@@ -228,8 +256,9 @@ rotulos_globais <- function(pars) {
   )
   p   <- nome_e_indice(pars)
   rot <- ifelse(p$nome %in% names(mapa), mapa[p$nome], pars)
-  com_tempo <- !is.na(p$indice) & p$nome == "mu_delta"
-  rot[com_tempo] <- sprintf("mu[delta*','*%d]", p$indice[com_tempo])
+  com_tempo <- !is.na(p$indice) & p$nome %in% c("mu_delta", "sigma_delta")
+  rot[com_tempo] <- sprintf("%s[delta*','*%d]", sub("_delta$", "", p$nome[com_tempo]),
+                            p$indice[com_tempo])
   com_tempo <- !is.na(p$indice) & p$nome == "media_delta"
   rot[com_tempo] <- sprintf("bar(delta)[%d]", p$indice[com_tempo])
   unname(rot)
@@ -248,7 +277,8 @@ verdadeiros_globais <- function(verd, pars) {
       NA_real_
     )
     if (is.null(v)) return(NA_real_)
-    if (is.na(k)) v[1] else v[k]
+    # Valor unico na simulacao (ex.: sigma_delta do m3) vale para todos os tempos
+    if (is.na(k) || length(v) == 1L) v[1] else v[k]
   }, p$nome, p$indice))
 }
 
@@ -409,6 +439,77 @@ salvar_dispersao_efeitos <- function(fit, verd, config, arquivo) {
     tema_diag()
   if (!is.null(arquivo)) {
     ggplot2::ggsave(arquivo, p, width = 4.8 * length(dfs), height = 4.5, dpi = 150, bg = "white")
+  }
+  p
+}
+
+# Mapa de calor dos IC 90% dos efeitos individuais do m3 (df vem de intervalos_m3()).
+# Linhas = itens (J), colunas = tempo (t), um painel por versao do modelo e por T.
+#   valor = "cobertura": cinza no nivel nominal (90%), vermelho abaixo e azul acima
+#   valor = "largura":   quanto mais escuro, mais largo o intervalo
+# O * depois do J marca os cenarios em que o mirt nao convergiu.
+# Com suave = TRUE, as cores sao mais claras e vao do branco ao vermelho (cobertura abaixo
+# de 90%) ou ao azul (largura).
+salvar_mapa_calor_m3 <- function(df, valor = c("cobertura", "largura"), arquivo, familia = "sans",
+                                 suave = FALSE) {
+  valor   <- match.arg(valor)
+  versoes <- c(normal = "'Sem hierarquia'", hierarquica = "'Com hierarquia ('*sigma*')'",
+               sigma_t = "'Com hierarquia ('*sigma[t]*')'")
+  df$painel <- factor(versoes[df$prior_delta], levels = versoes)
+  df$linha  <- paste0(df$J, ifelse(df$mirt_convergiu, "", "*"))
+  df$linha  <- factor(df$linha, levels = rev(unique(df$linha[order(df$J)])))
+  df$grupo  <- factor(sprintf("T == %d", df$T))
+  df$tempo  <- factor(df$tempo)
+
+  if (valor == "cobertura") {
+    # Limites simetricos em torno de 0,9: desvios iguais recebem a mesma intensidade
+    paleta  <- scales::gradient_n_pal(c("#ec4647", "#efefef", "#257de0"), c(0.5, 0.9, 1.3))
+    limites <- c(0.5, 1)
+    marcas  <- seq(0.5, 1, 0.1)
+    rotulo  <- function(x) sprintf("%.0f%%", floor(100 * x + 0.5))
+    legenda <- function(x) paste0(ifelse(x == limites[1], "\u2264 ", ""), rotulo(x))
+    titulo  <- "Cobertura do IC 90%"
+  } else {
+    limites <- range(df$largura)
+    paleta  <- scales::gradient_n_pal(c("#cce3fd", "#9dc8f7", "#6aabf1", "#338ced", "#2370cd", "#1757ac"),
+                                      seq(limites[1], limites[2], length.out = 6))
+    marcas  <- ggplot2::waiver()
+    rotulo  <- function(x) virgula(x, 2)
+    legenda <- function(x) virgula(x, 1)
+    titulo  <- "Largura do IC 90%"
+  }
+  if (suave) {
+    paleta <- if (valor == "cobertura") scales::gradient_n_pal(c("indianred", "white", "white"), c(0.5, 0.9, 1))
+              else scales::gradient_n_pal(c("white", "steelblue"), limites)
+  }
+  df$valor <- df[[valor]]
+  # Texto claro so nas celulas escuras (luminancia relativa do fundo)
+  rgb_lin  <- (grDevices::col2rgb(paleta(scales::squish(df$valor, limites))) / 255)^2.2
+  df$tinta <- ifelse(colSums(rgb_lin * c(0.2126, 0.7152, 0.0722)) > 0.23, "#191919", "#ffffff")
+
+  p <- ggplot2::ggplot(df, ggplot2::aes(tempo, linha)) +
+    ggplot2::geom_tile(ggplot2::aes(fill = valor), colour = if (suave) "grey60" else "white",
+                       linewidth = if (suave) 0.25 else 0.8) +
+    ggplot2::geom_text(ggplot2::aes(label = rotulo(valor), colour = tinta), size = 3, family = familia) +
+    ggplot2::facet_grid(grupo ~ painel, scales = "free_y", space = "free_y",
+                        labeller = ggplot2::label_parsed) +
+    ggplot2::scale_fill_gradientn(
+      colours = paleta(seq(limites[1], limites[2], length.out = 64)), limits = limites,
+      breaks = marcas, labels = legenda, oob = scales::squish
+    ) +
+    ggplot2::scale_colour_identity() +
+    ggplot2::scale_x_discrete(expand = c(0, 0)) +
+    ggplot2::scale_y_discrete(expand = c(0, 0)) +
+    ggplot2::labs(x = "Tempo (t)", y = "Itens (J)", fill = titulo) +
+    ggplot2::theme_minimal(base_size = 10, base_family = familia) +
+    ggplot2::theme(
+      panel.grid = ggplot2::element_blank(), axis.ticks = ggplot2::element_blank(),
+      panel.spacing = ggplot2::unit(10, "pt"), strip.text.y = ggplot2::element_text(angle = 0),
+      legend.position = "bottom", legend.title = ggplot2::element_text(vjust = 0.85),
+      legend.key.width = ggplot2::unit(34, "pt"), legend.key.height = ggplot2::unit(7, "pt")
+    )
+  if (!is.null(arquivo)) {
+    ggplot2::ggsave(arquivo, p, width = 6.3, height = 3.6, dpi = 400, bg = "white")
   }
   p
 }

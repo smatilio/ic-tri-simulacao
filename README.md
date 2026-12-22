@@ -108,8 +108,9 @@ Nos Modelos 1 e 2, o efeito da máquina diminui ao longo do tempo conforme $`\ph
 |---|---|---|
 | Sem hierarquia | $`N(0, 1)`$, independentes | [`m3_normal.stan`](stan/m3_normal.stan) |
 | Com hierarquia | $`N(\mu_t, \sigma)`$ | [`m3_hierarquico.stan`](stan/m3_hierarquico.stan) |
+| Com hierarquia e desvio padrão por tempo | $`N(\mu_t, \sigma_t)`$ | [`m3_sigma_t.stan`](stan/m3_sigma_t.stan) |
 
-Na versão com hierarquia, $`\mu_t`$ é o efeito médio da máquina no tempo $`t`$, com prior $`N(0, 1)`$, e $`\sigma`$ mede o quanto o efeito varia entre as pessoas, com prior half-normal(0, 1).
+Nas versões com hierarquia, $`\mu_t`$ é o efeito médio da máquina no tempo $`t`$, com prior $`N(0, 1)`$, e $`\sigma`$ mede o quanto o efeito varia entre as pessoas, com prior half-normal(0, 1). Na terceira versão há um $`\sigma_t`$ para cada tempo, todos com essa mesma prior.
 
 ### Simulação
 
@@ -132,10 +133,10 @@ As médias repetem a trajetória média do Modelo 1. Com elas, o esperado é que
 
 ### Como rodar
 
-A grade tem 12 ajustes: 50 pessoas, com 5, 10 ou 15 itens e 3 ou 4 tempos, nas duas versões.
+A grade tem 18 ajustes: 50 pessoas, com 5, 10 ou 15 itens e 3 ou 4 tempos, nas três versões.
 
 ```r
-Sys.setenv(GRADE = "m3_normal,m3_hierarquica")
+Sys.setenv(GRADE = "m3_normal,m3_hierarquica,m3_sigma_t")
 source("scripts/06_rodar_grade.R")
 ```
 
