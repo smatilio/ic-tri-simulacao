@@ -1,0 +1,115 @@
+---
+title: "Modelo 4: efeito da IA por habilidade inicial"
+subtitle: "Relatório parcial de Iniciação Científica"
+author: "Atilio Souza Mantovani"
+date: "2026-12-22"
+date-format: "D [de] MMMM [de] YYYY"
+lang: pt-BR
+format:
+  typst:
+    papersize: a4
+    margin: {x: 2.5cm, y: 2cm}
+    mainfont: "New Computer Modern"
+    fontsize: 11pt
+    section-numbering: "1.1"
+    include-in-header:
+      text: |
+        #show heading.where(level: 1): set text(size: 13pt)
+        #show heading.where(level: 2): set text(size: 11pt)
+        #show heading: set block(above: 1.5em, below: 0.8em)
+---
+
+# Objetivo
+
+O projeto estuda como o uso de IA altera a habilidade de uma pessoa ao longo do tempo, medida pela Teoria de Resposta ao Item. Nos Modelos 1, 2 e 3, o efeito da IA não depende da habilidade inicial da pessoa. No Modelo 4, ele depende: os efeitos de quem começa com habilidade baixa, média ou alta vêm de distribuições diferentes. Esse modelo serve apenas para simular dados. Neste relatório, ajustamos a eles os Modelos 1, 2 e 3 para verificar se ainda recuperam as habilidades e se identificam a diferença entre os grupos.
+
+# Modelo
+
+A resposta da pessoa $i$ ao item $j$ no tempo $t$ segue o modelo logístico de dois parâmetros, com discriminação $a_j$ e dificuldade $b_j$:
+
+$$
+P(X_{ijt} = 1) = \text{logit}^{-1}\left[a_j(\theta_{it} - b_j)\right]
+$$
+
+A habilidade segue a mesma equação do Modelo 3. Para $t \ge 1$,
+
+$$
+\theta_{it} = \theta_{i0} + I_i\,\delta_{it} + t\,\delta_h
+$$
+
+em que $\theta_{i0}$ é a habilidade inicial, $I_i$ indica se a pessoa usa IA, $\delta_{it}$ é o efeito da IA na pessoa $i$ no tempo $t$ e $\delta_h$ é o ganho por tempo, comum a todos. O que muda é a origem dos efeitos. Dividimos as pessoas em três grupos pela habilidade inicial, com cortes em −1 e 1, e cada grupo $g$ tem a sua normal, com média $\mu_{gt}$ e desvio padrão $\sigma_g$:
+
+$$
+\delta_{it} \sim N(\mu_{gt}, \sigma_g)
+$$
+
+Nenhum dos modelos ajustados usa essa divisão. No Modelo 1, o efeito no tempo $t$ é $\delta\,\phi_i^{t-1}$, com o mesmo $\delta > 0$ para todos. No Modelo 2, é $\delta_i\,\phi_i^{t-1}$, com um $\delta_i$ para cada pessoa. Nos dois, $\phi_i$ fica entre 0 e 1 e indica quanto do efeito permanece de um tempo para o outro. No Modelo 3, cada $\delta_{it}$ é livre. Ajustamos as seis versões já estudadas: o Modelo 1, o Modelo 2 sem e com hierarquia e o Modelo 3 sem hierarquia, com $\sigma$ único e com $\sigma_t$. Com hierarquia, a média e o desvio padrão dos efeitos são estimados. Sem hierarquia, a priori de cada efeito é $N(0, 1)$. As outras prioris são $N(0, 1)$ para $\theta_{i0}$, $\delta_h$ e as médias dos efeitos, normal truncada em zero, $N^{+}(0, 1)$, para o $\delta$ do Modelo 1 e os desvios padrão, e Beta(2, 2) para $\phi_i$.
+
+# Simulação
+
+O desenho é o mesmo do relatório do Modelo 3: 50 pessoas, com 5, 10 ou 15 itens ($J$) e 3 ou 4 tempos ($T$, contando o tempo\ 0). São 6 conjuntos de dados, cada um ajustado com as seis versões, num total de 36 ajustes. As pessoas, os itens e as respostas do tempo 0 também são os mesmos, e só muda o efeito da IA.
+
+A @tbl-valores mostra a distribuição usada em cada grupo. Escolhemos os valores supondo que a IA ajuda mais quem começa com habilidade baixa. O grupo do meio tem os valores do Modelo 3, e a média do efeito na população continua a mesma (0,50; 0,25; 0,15). O resto da simulação não mudou: $\theta_{i0} \sim N(0, 1)$, probabilidade de 0,9 de usar IA e $\delta_h$ = 0,1 por tempo.
+
+| Habilidade inicial | $\mu_{gt}$ em $t$ = 1, 2 e 3 | $\sigma_g$ | Usuários de IA |
+|:---|:-:|:-:|:-:|
+| Abaixo de −1 | 0,80; 0,40; 0,24 | 0,6 | 6 |
+| Entre −1 e 1 | 0,50; 0,25; 0,15 | 0,5 | 32 |
+| Acima de 1 | 0,20; 0,10; 0,06 | 0,4 | 10 |
+
+: Distribuição do efeito da IA em cada grupo e número de usuários de IA na amostra. {#tbl-valores tbl-colwidths="[28,34,14,24]"}
+
+Os parâmetros dos itens foram estimados no tempo 0 com o pacote mirt e entraram como fixos no Stan, com 4 cadeias de 1.000 iterações cada após o aquecimento. O mirt não convergiu nos mesmos cenários do relatório anterior, os de 5 e de 15 itens com $T$\ =\ 4.
+
+Com só 6 e 10 usuários de IA nos grupos das pontas, o que aparece neles em uma única amostra pode ser acaso. Por isso, repetimos o cenário de 15 itens e $T$\ =\ 3 com outras 12 amostras, usando o Modelo 1 e as versões com hierarquia e $\sigma$ único dos Modelos 2 e 3, com 500 iterações por cadeia. Cada amostra foi ajustada com os dados do Modelo 4 e com os do Modelo 3, para as mesmas pessoas e itens. Os resultados usam as 9 amostras em que o mirt convergiu.
+
+# Resultados
+
+Nos 36 ajustes houve uma única divergência, e o tamanho efetivo de amostra mínimo foi de 425. O $\hat{R}$ passou de 1,01 só para $\sigma$, nos Modelos 2 e 3 com hierarquia, com 10 itens e $T$\ =\ 3, e chegou a 1,019. Repetimos esses dois ajustes com o dobro de iterações: o $\hat{R}$ máximo caiu para 1,004 e as estimativas praticamente não mudaram. Nas amostras extras também houve uma só divergência, e o $\hat{R}$ das habilidades chegou a 1,013.
+
+## Habilidades
+
+A @fig-cobertura mostra, em cada cenário e tempo, a porcentagem das 50 pessoas cujo intervalo de credibilidade de 90% contém a habilidade verdadeira. Para os Modelos 2 e 3, usamos as versões com hierarquia e $\sigma$ único. O esperado é um valor próximo de 90%, e resultados entre 82% e 98% ainda são compatíveis com ele (faixa de 95% da distribuição binomial, que supõe independência entre as pessoas).
+
+O Modelo 3 é o que mais se aproxima do esperado. Com 10 ou 15 itens e o mirt convergindo, a cobertura média a partir de $t$\ =\ 1 foi de 64% no Modelo 1, 70% no Modelo 2 e 84% no Modelo 3. Nos dois cenários em que o mirt não convergiu, ela caiu para 33%, 44% e 67%. Os intervalos dos Modelos 1 e 2 são mais estreitos, com largura média de 1,26 e 1,43 nos primeiros cenários, contra 1,89 no Modelo 3. Nesses dois modelos, o efeito de um tempo é uma fração do efeito do tempo anterior, enquanto nos dados ele é sorteado de novo em cada tempo, e os intervalos não levam em conta essa variação. No Modelo 3, parte do que falta para 90% vem do mirt, que fixa em zero a média das habilidades no tempo 0, quando nesta amostra ela é de cerca de 0,26. Corrigir só esse deslocamento leva a cobertura de 84% para 88%.
+
+A @tbl-habilidades compara as habilidades estimadas com as verdadeiras, usando a correlação e a raiz do erro quadrático médio (REQM). Aqui os três modelos são parecidos. Com 10 ou 15 itens e o mirt convergindo, a correlação fica entre 0,79 e 0,87. Com 5 itens, é de 0,74 no melhor caso. Nos Modelos 2 e 3, as versões sem hierarquia têm correlações parecidas, mas o REQM é um pouco maior em cinco dos seis cenários. No Modelo 3, usar $\sigma_t$ em vez de $\sigma$ quase não muda os resultados.
+
+![Porcentagem dos intervalos de 90% que contêm a habilidade verdadeira, por número de itens e tempo. O asterisco marca os cenários em que o mirt não convergiu.](mapa_cobertura_m4.png){#fig-cobertura width=90%}
+
+| $J$ | $T$ | mirt convergiu | Corr. (M1) | Corr. (M2) | Corr. (M3) | REQM (M1) | REQM (M2) | REQM (M3) |
+|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|
+| 5 | 3 | sim | 0,74 | 0,74 | 0,74 | 0,74 | 0,74 | 0,74 |
+| 10 | 3 | sim | 0,80 | 0,79 | 0,81 | 0,66 | 0,68 | 0,69 |
+| 15 | 3 | sim | 0,84 | 0,85 | 0,87 | 0,62 | 0,61 | 0,56 |
+| 5 | 4 | não | 0,60 | 0,60 | 0,56 | 1,24 | 1,21 | 1,18 |
+| 10 | 4 | sim | 0,80 | 0,81 | 0,82 | 0,69 | 0,69 | 0,65 |
+| 15 | 4 | não | 0,76 | 0,75 | 0,75 | 0,82 | 0,79 | 0,75 |
+
+: Recuperação das habilidades nos três modelos (média a partir de $t$\ =\ 1). {#tbl-habilidades tbl-colwidths="[6,5,20,11,11,11,12,12,12]"}
+
+## Comparação com os dados do Modelo 3
+
+Nas 9 amostras extras, a recuperação das habilidades foi quase igual com os dados dos dois modelos. O REQM foi de 0,57, 0,56 e 0,55 nos Modelos 1, 2 e 3 com os dados do Modelo 4, e de 0,58, 0,57 e 0,56 com os do Modelo 3. A cobertura foi de 64%, 70% e 77%, contra 64%, 69% e 76%. Portanto, a cobertura baixa dos Modelos 1 e 2 não vem da divisão em grupos. A correlação ficou 0,02 menor nos três modelos, porque quem começa abaixo ganha mais e as habilidades ficam mais próximas umas das outras: em $t$\ =\ 1, o desvio padrão delas é de 0,97, contra 1,08 nos dados do Modelo 3.
+
+## Ganho em cada grupo
+
+A @fig-ganho mostra o ganho dos usuários de IA em $t$\ =\ 1, $\theta_{i1} - \theta_{i0} = \delta_{i1} + \delta_h$, nas mesmas 9 amostras. O primeiro quadro traz os valores verdadeiros e os outros, as estimativas de cada modelo. Quem começou com habilidade baixa ganhou em média 1,01, contra 0,62 no grupo do meio e 0,42 no de cima. Nos modelos, as três caixas ficam quase na mesma altura. O Modelo 1 dá o mesmo ganho a todas as pessoas de uma amostra, em média 0,52, e os Modelos 2 e 3 vão de 0,61 no grupo de baixo a 0,50 no de cima.
+
+![Ganho dos usuários de IA em $t$ = 1, verdadeiro e estimado em cada modelo, por habilidade inicial: baixa (abaixo de −1), média (entre −1 e 1) e alta (acima de 1).](ganho_grupos_m4.png){#fig-ganho width=100%}
+
+A diferença entre o grupo de baixo e o de cima é de 0,59 em média, mas os Modelos 2 e 3 estimam cerca de 0,1. Nas 9 amostras, o intervalo de 90% dessa diferença contém o zero nos dois modelos, e o valor verdadeiro só está dentro dele em 4 amostras no Modelo 2 e em 3 no Modelo 3. Em $t$\ =\ 2 acontece o mesmo: os ganhos verdadeiros são de 0,60, 0,43 e 0,29, e as estimativas ficam entre 0,32 e 0,37 nos três grupos.
+
+Isso acontece porque os três modelos supõem a mesma distribuição do efeito para todas as pessoas. Nos Modelos 2 e 3, cada pessoa tem o seu efeito, mas com 15 respostas por tempo a estimativa individual é puxada para a média geral.
+
+As habilidades em $t$\ =\ 1 são recuperadas mesmo assim porque os erros se compensam. No Modelo 3, a habilidade inicial do grupo de baixo é superestimada em 0,39, já que a priori puxa as estimativas para zero, e o ganho é subestimado em 0,40. No tempo 1, o erro médio desse grupo fica em −0,02. A cobertura das habilidades também é parecida nos três grupos: no Modelo 3, é de 79% no de baixo, 76% no do meio e 81% no de cima.
+
+# Limitações
+
+Os valores da @tbl-valores foram escolhidos por nós. Supusemos que quem começa com habilidade baixa ganha mais com a IA, mas o contrário também é possível, e outros valores podem levar a outros resultados. Além disso, os dados usam a equação do Modelo 3, o que o favorece na comparação com os outros dois.
+
+As amostras extras cobrem um único cenário, e os outros cinco foram simulados uma única vez. Os grupos das pontas continuam pequenos, com 62 e 66 usuários de IA somando as 9 amostras. Também valem aqui duas limitações do relatório anterior: há poucas pessoas sem IA, e os itens são estimados com apenas 50 pessoas e tratados como conhecidos no Stan.
+
+# Conclusão
+
+Nestas simulações, fazer o efeito da IA depender da habilidade inicial quase não alterou a recuperação das habilidades. Os três modelos tiveram correlações parecidas, e o Modelo 3 teve a cobertura mais próxima de 90%. Nenhum deles, porém, mostrou com clareza que o grupo de habilidade baixa ganha mais com a IA. Pelas estimativas, o ganho seria quase o mesmo para todos. Para captar essa diferença, seria preciso um modelo em que a média do efeito dependa de $\theta_{i0}$.
